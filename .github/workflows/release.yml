@@ -1,6 +1,7 @@
 name: Windows release
 
 on:
+  workflow_dispatch:
   push:
     tags:
       - 'v*'
@@ -22,9 +23,10 @@ jobs:
         shell: pwsh
         run: |
           $version = (Get-Content -Raw package.json | ConvertFrom-Json).version
-          if ($version -notmatch '^\d+\.\d+\.\d+$' -or $env:GITHUB_REF_NAME -ne "v$version") {
+          if ($version -notmatch '^\d+\.\d+\.\d+$' -or ($env:GITHUB_EVENT_NAME -eq 'push' -and $env:GITHUB_REF_NAME -ne "v$version")) {
             throw 'The release tag must match the version in package.json.'
           }
+          "BOOTH_RELEASE_TAG=v$version" >> $env:GITHUB_ENV
           npm test
       - name: Build the Windows ZIP
         run: ./scripts/build-windows-release.ps1
@@ -33,4 +35,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
-        run: gh release create $env:GITHUB_REF_NAME --verify-tag --draft --generate-notes dist/Conductors-Booth-Windows-x64.zip dist/Conductors-Booth-Windows-x64.zip.sha256
+        run: |
+          $assets = @('dist/Conductors-Booth-Windows-x64.zip', 'dist/Conductors-Booth-Windows-x64.zip.sha256')
+          $tag = $env:BOOTH_RELEASE_TAG
+          $existing = gh release view $tag --json isDraft,assets 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            $info = $existing | ConvertFrom-Json
+            if (!$info.isDraft) { Write-Host "$tag is already published."; exit 0 }
+            $missing = @($assets | Where-Object { (Split-Path -Leaf $_) -notin $info.assets.name })
+            if ($missing.Count) { gh release upload $tag @missing; exit $LASTEXITCODE }
+            exit 0
+          }
+          $target = if ($env:GITHUB_EVENT_NAME -eq 'push') { @('--verify-tag') } else { @('--target', $env:GITHUB_SHA) }
+          gh release create $tag @target --draft --generate-notes @assets
