@@ -558,6 +558,35 @@ test('host additions override eligibility rules and remain on the first ballot w
   await assert.rejects(session.prepareRound(),/Finish voting/);
 });
 
+test('setup edits persist across restart and can be reset without starting a round', async () => {
+  let saved;
+  const commit = state => { saved = structuredClone(state); };
+  const session = createSession({},null,commit);
+  await session.saveSetup('idle',{...defaults,runoffSize:4});
+  const reopened = createSession({},saved,commit);
+  assert.equal(reopened.state.rules.runoffSize,4);
+  await assert.rejects(reopened.saveSetup('idle',{...defaults,runoffSize:1}),/valid value for runoffSize/);
+  assert.equal(saved.rules.runoffSize,4);
+  await reopened.restoreDefaults();
+  assert.equal(createSession({},saved,commit).state.rules.runoffSize,defaults.runoffSize);
+});
+
+test('settings edited after a poll apply to the next round without changing finished results', async () => {
+  const completed = {phase:'complete',rules:{...defaults,runoffSize:6},requests:[],polls:[],winner:'Example'};
+  const session = createSession({},completed,()=>{});
+  await session.saveSetup('complete',{...defaults,runoffSize:4});
+  assert.equal(session.state.rules.runoffSize,6);
+  assert.equal(session.state.winner,'Example');
+  const reopened = createSession({},structuredClone(session.state),()=>{});
+  assert.equal(reopened.state.nextRules.runoffSize,4);
+  await reopened.prepareRound();
+  assert.equal(reopened.state.rules.runoffSize,4);
+  assert.equal(reopened.state.nextRules,null);
+  await reopened.start(reopened.state.rules,true);
+  await assert.rejects(reopened.saveSetup('idle',defaults),/Return to setup/);
+  assert.equal(reopened.state.rules.runoffSize,4);
+});
+
 test('checked host additions enforce movie rules without a first-poll cap', async () => {
   const session = createSession({check:async()=>{},lookup:async title=>({id:title,title,year:2000,
     runtime:title === 'Long' ? 160 : 100,genres:[]})},null,()=>{});

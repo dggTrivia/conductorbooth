@@ -31,6 +31,8 @@ In **Round setup**, pick **Approval mode**, **Accept requests for**, and the lim
 
 Open **Review all settings** to check how the round will flow, choose your eligibility filters, and confirm the poll durations, who can see results, and whether to post poll links in DGG chat. The standard flow goes from the first poll to an instant-runoff vote, with a tiebreaker if needed.
 
+Setup changes save automatically on this computer, even before you start a round. For example, set **Polls and tiebreaker → Runoff spots** to **4** to keep four spots for future runoffs. Ties at the cutoff still advance together. Clear the field to use the automatic cutoff, or select **Restore default settings** to reset the setup.
+
 ![Round settings showing the planned first vote, runoff, optional tiebreaker, and eligibility controls](docs/screenshots/host.png)
 
 ### 3. Open requests and start voting

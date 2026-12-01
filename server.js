@@ -105,7 +105,7 @@ function view(overlay = false) {
     tvRequestCommand:true,choices,wheel,includeConductorsChoice:!!session.state.includeConductorsChoice,
     demoRemaining:samples.filter(movie => !requests.some(row => row.movie?.id === movie.id)).length,
     demoStarterRemaining:samples.slice(0,starterDemoCount).filter(movie => !requests.some(row => row.movie?.id === movie.id)).length,
-    requests, polls, winner,winners, rules:roundRules, genres, error, uncertain, chat,
+    requests, polls, winner,winners, rules:roundRules, nextRules:session.state.nextRules ?? null, genres, error, uncertain, chat,
     keys:{dink:!!ready.dink,tmdb:!!ready.tmdb}};
 }
 
@@ -174,6 +174,7 @@ const server = createServer(async (request, response) => {
       case 'spin-wheel': await session.spinWheel(); break;
       case 'resume': await session.resume(input.rules); break;
       case 'prepare-round': await session.prepareRound(); break;
+      case 'save-setup': await session.saveSetup(input.phase,input.rules); break;
       case 'restore-defaults': await session.restoreDefaults(); break;
       case 'decide': await session.decide(input.id,input.decision); break;
       case 'publish': await session.publish(); break;

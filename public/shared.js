@@ -1,4 +1,4 @@
-export const serverRevision = 22;
+export const serverRevision = 23;
 export const brandName = 'Conductor’s Booth';
 export const mediaModes = {movie:'Movies only', mixed:'Movies and TV shows', tv:'TV shows only'};
 export function requestCommands(rules, tvRequestCommand) {

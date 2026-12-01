@@ -289,6 +289,13 @@ export function createSession(api, saved, commit, now = Date.now) {
 
   return {
     get state() { return state; },
+    saveSetup: (phase,rules) => serial(() => {
+      if (!['idle','complete'].includes(phase) || state.phase !== phase) {
+        throw new Error('Return to setup before saving settings for the next round.');
+      }
+      const clean = validateRules(rules);
+      update(phase === 'complete' ? {nextRules:clean} : {rules:clean});
+    }),
     start: (rules, demo = false) => serial(async () => {
       if (running()) throw new Error('Finish the current round first.');
       const clean = validateRules(rules);
@@ -307,7 +314,7 @@ export function createSession(api, saved, commit, now = Date.now) {
         }
       }
       update({phase:'collecting',demo,demoOptions:demo ? {...demoDefaults} : null,rules:clean,requests,polls:[],publication:null,error:null,
-        startedAt:now(),winner:null,winners:[],includeConductorsChoice:false,choiceIds:[],wheel:null});
+        startedAt:now(),winner:null,winners:[],includeConductorsChoice:false,choiceIds:[],wheel:null,nextRules:null});
       if (requests.length) await maybePublish();
     }),
     configureDemo: options => serial(async () => {
@@ -385,13 +392,13 @@ export function createSession(api, saved, commit, now = Date.now) {
     prepareRound: () => serial(() => {
       if (!['idle','complete','collecting','reviewing','paused'].includes(state.phase)) throw new Error('Finish voting or resolve publication before preparing a new round.');
       update({phase:'idle',demo:false,demoOptions:null,requests:[],polls:[],winner:null,winners:[],publication:null,error:null,uncertain:false,startedAt:null,
-        includeConductorsChoice:false,choiceIds:[],wheel:null});
+        includeConductorsChoice:false,choiceIds:[],wheel:null,rules:state.nextRules ?? state.rules,nextRules:null});
     }),
     restoreDefaults: () => serial(async () => {
       if (!['idle','complete','paused'].includes(state.phase)) throw new Error('Pause suggestions before restoring defaults.');
       const rules = state.phase === 'paused' && state.rules.blindBooking ? {...defaults,blindBooking:true} : defaults;
       const requests = state.phase === 'paused' ? await recheckQueue(rules) : state.requests;
-      update({rules,requests});
+      update(state.phase === 'complete' ? {nextRules:rules} : {rules,requests});
     }),
     stop: () => serial(() => {
       if (!state.demo) throw new Error('Only a demo can be ended with this action.');

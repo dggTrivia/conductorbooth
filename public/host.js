@@ -89,7 +89,11 @@ let editorPhase = '';
 let renderedPolls = '';
 let queueArchived = false;
 let savedDraft = null;
+let setupSaveTimer;
+let setupSaving;
+let setupSaveStatus = '';
 const queueOpen = state => ['collecting','reviewing'].includes(state.phase);
+const canSaveSetup = state => state?.serverRevision === serverRevision && ['idle','complete'].includes(state.phase);
 
 const pollTypes = {single_choice:'Single choice',multi_choice:'Multi-choice',ranked_choice:'Ranked choice',
   point_assignment:'Point assignment',instant_runoff:'Instant runoff'};
@@ -244,6 +248,7 @@ function applyYearPreset(event) {
   rules.elements.yearFrom.value = from;
   rules.elements.yearTo.value = to;
   updateSummary();
+  scheduleSetupSave();
 }
 // Apply before the form's bubbling input handler refreshes the preset summary.
 $('#year-preset').addEventListener('input',applyYearPreset);
@@ -321,36 +326,38 @@ function renderSetup(state) {
   $('#review-pause').hidden = !canReview;
   $('#review-pause').disabled = unavailable;
   $('#settings-review-fields').disabled = !editable || unavailable;
-  $('#settings-review-status').textContent = editable ? 'Edits apply when you start or reopen suggestions.' :
+  $('#settings-review-status').textContent = paused ? 'Apply rules and reopen to use these edits in this round.' :
+    editable ? 'Setup changes are saved for the next round.' :
     canReview ? 'Pause suggestions to edit the round settings.' : 'Round settings are locked during voting.';
   if (!setupFilled) {
+    const initialRules = state.nextRules ?? state.rules;
     $('#genres').replaceChildren();
     const zone = $('#zone');
-    if (![...zone.options].some(option => option.value === state.rules.zone)) {
-      const savedZone = element('option',null,state.rules.zone);
-      savedZone.value = state.rules.zone;
+    if (![...zone.options].some(option => option.value === initialRules.zone)) {
+      const savedZone = element('option',null,initialRules.zone);
+      savedZone.value = initialRules.zone;
       zone.append(savedZone);
     }
-    for (const [name,value] of Object.entries(state.rules)) {
+    for (const [name,value] of Object.entries(initialRules)) {
       if (!Array.isArray(value) && rules.elements[name]) {
         const control = rules.elements[name];
         if (control.type === 'checkbox') control.checked = value === true;
         else control.value = value ?? '';
       }
     }
-    $('#poll-visibility').value = state.rules.pollShared.resultState;
-    $('#poll-broadcast').checked = state.rules.pollShared.broadcast;
-    $('#poll-shuffle').checked = state.rules.pollShared.randomize;
-    $('#tiebreak-margin').value = state.rules.tiebreakMargin ?? defaults.tiebreakMargin;
-    $('#auto-tiebreak').checked = state.rules.autoTiebreak ?? defaults.autoTiebreak;
-    $('#wheel-mode').value = state.rules.wheelMode ?? defaults.wheelMode;
-    rules.elements.blindBooking.value = String(state.rules.blindBooking ?? defaults.blindBooking);
-    const clues = blindClueSettings(state.rules);
+    $('#poll-visibility').value = initialRules.pollShared.resultState;
+    $('#poll-broadcast').checked = initialRules.pollShared.broadcast;
+    $('#poll-shuffle').checked = initialRules.pollShared.randomize;
+    $('#tiebreak-margin').value = initialRules.tiebreakMargin ?? defaults.tiebreakMargin;
+    $('#auto-tiebreak').checked = initialRules.autoTiebreak ?? defaults.autoTiebreak;
+    $('#wheel-mode').value = initialRules.wheelMode ?? defaults.wheelMode;
+    rules.elements.blindBooking.value = String(initialRules.blindBooking ?? defaults.blindBooking);
+    const clues = blindClueSettings(initialRules);
     for (const input of blindClueControls) input.checked = clues[input.dataset.blindClue];
-    setupPollFields(state.rules.pollSettings);
-    const excluded = state.rules.excludedGenres ?? [];
-    $('#genreMode').value = excluded.length && !state.rules.genres.length ? 'exclude' : 'include';
-    const selected = $('#genreMode').value === 'exclude' ? excluded : state.rules.genres;
+    setupPollFields(initialRules.pollSettings);
+    const excluded = initialRules.excludedGenres ?? [];
+    $('#genreMode').value = excluded.length && !initialRules.genres.length ? 'exclude' : 'include';
+    const selected = $('#genreMode').value === 'exclude' ? excluded : initialRules.genres;
     for (const name of state.genres) {
         const label = element('label','genre');
         const input = element('input');
@@ -492,6 +499,7 @@ function renderSetup(state) {
   updateSummary();
   if (filling) {
     savedDraft = currentRules();
+    setupSaveStatus = 'Setup saved on this computer.';
     updateDraftSummary(savedDraft);
   }
 }
@@ -537,7 +545,10 @@ function updateDraftSummary(config) {
     keys.some(key => JSON.stringify(config[key]) !== JSON.stringify(savedDraft[key]))).map(([label]) => label) : [];
   const paused = snapshot?.phase === 'paused';
   const draft = $('#settings-draft');
-  draft.textContent = changes.length ? 'Pending changes · ' + changes.join(', ') :
+  const savedStatus = $('#setup-save-status');
+  savedStatus.hidden = !canSaveSetup(snapshot);
+  savedStatus.textContent = setupSaveStatus;
+  draft.textContent = canSaveSetup(snapshot) ? setupSaveStatus : changes.length ? 'Pending changes · ' + changes.join(', ') :
     paused ? 'No changes yet. You can reopen with the current rules.' : '';
   const warning = $('#settings-publish-warning');
   const autoPublish = config.ballotMode !== 'people' && Number(config.autoAt) >= 2;
@@ -546,6 +557,40 @@ function updateDraftSummary(config) {
   const current = snapshot?.requests.filter(row => row.status === 'approved').length ?? 0;
   const release = `At ${config.autoAt} approvals, reopening automatically opens the poll${post}.`;
   warning.textContent = `${current} approved now. ${release} The queue is checked again before publishing.`;
+}
+
+function scheduleSetupSave() {
+  if (!canSaveSetup(snapshot)) return;
+  clearTimeout(setupSaveTimer);
+  setupSaveTimer = setTimeout(saveSetup,250);
+}
+
+function saveSetup() {
+  if (!canSaveSetup(snapshot) || !serverOnline || busy) return;
+  if (setupSaving) return setupSaving;
+  const config = currentRules();
+  const draft = JSON.stringify(config);
+  if (draft === JSON.stringify(savedDraft)) return;
+  const phase = snapshot.phase;
+  const feedback = message => {
+    setupSaveStatus = message;
+    updateDraftSummary(currentRules());
+  };
+  if (Array.from(rules.elements).some(control => control.willValidate && !control.validity.valid)) {
+    feedback('Finish entering valid settings to save your changes.');
+    return;
+  }
+  feedback('Saving setup…');
+  setupSaving = request('/api/action',{action:'save-setup',phase,rules:config}).then(() => {
+    savedDraft = config;
+    feedback('Setup saved on this computer.');
+  }).catch(error => {
+    feedback('Setup could not be saved. ' + error.message);
+  }).finally(() => {
+    setupSaving = null;
+    if (JSON.stringify(currentRules()) !== draft) scheduleSetupSave();
+  });
+  return setupSaving;
 }
 
 const pollFlowArts = {single_choice:'single',multi_choice:'multi',ranked_choice:'ranked',point_assignment:'points',instant_runoff:'elimination'};
@@ -687,6 +732,7 @@ rules.addEventListener('click',event => {
     }
   }
   updateSummary();
+  scheduleSetupSave();
 });
 
 function chatRequestUsage(config) {
@@ -1146,13 +1192,20 @@ function render(state) {
 
 async function act(data) {
   if (busy || !snapshot || !serverOnline) return;
+  if (data.action === 'prepare-round') {
+    await setupSaving;
+    await saveSetup();
+    if (busy || !serverOnline) return;
+  }
+  clearTimeout(setupSaveTimer);
   busy = true;
   currentAction = data.action;
   message = '';
   render(snapshot);
   try {
+    await setupSaving;
     snapshot = await request('/api/action',data);
-    if (['restore-defaults','start','start-demo','resume'].includes(data.action)) setupFilled = false;
+    if (['restore-defaults','start','start-demo','resume','prepare-round'].includes(data.action)) setupFilled = false;
     return true;
   } catch (error) {
     message = error.message;
@@ -1160,10 +1213,15 @@ async function act(data) {
     busy = false;
     currentAction = '';
     render(snapshot);
+    scheduleSetupSave();
   }
 }
 
-rules.addEventListener('input',updateSummary);
+rules.addEventListener('input',() => {
+  updateSummary();
+  scheduleSetupSave();
+});
+rules.addEventListener('change',saveSetup);
 rules.addEventListener('invalid',event => {
   for (let parent = event.target.parentElement; parent && parent !== rules; parent = parent.parentElement) {
     if (parent.tagName === 'DETAILS') parent.open = true;
