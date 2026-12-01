@@ -1,0 +1,464 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Conductor’s Booth · Host</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/host.js" type="module"></script>
+</head>
+<body>
+  <svg width="0" height="0" aria-hidden="true" class="brand-symbol"><symbol id="booth-wordmark" viewBox="0 0 241 66"><path transform="translate(0 7) scale(.80)" fill="#ffd28a" fill-rule="evenodd" d="M4 18L27 7L59 13V21L55 23V44L59 43V49L55 51V56L27 61L8 52V46L4 44V39L8 41V24L4 22Z M13 25L24 20V43L13 38Z M30 20L50 23V43L30 47Z"/><path fill="#ffd28a" d="M70.1 11.62V14.31H68.84Q68.62 13.27 68.14 12.77Q67.65 12.27 66.87 12.27Q65.41 12.27 64.66 13.68Q63.91 15.08 63.91 17.85Q63.91 20.42 64.59 21.74Q65.28 23.06 66.61 23.06Q67.28 23.06 67.71 22.84Q68.14 22.61 68.39 22.15Q68.65 21.7 68.83 20.87H70.1V23.68Q69.08 23.93 68.24 24.04Q67.39 24.15 66.48 24.15Q64.56 24.15 63.34 23.45Q62.12 22.76 61.54 21.35Q60.96 19.95 60.96 17.79Q60.96 15.78 61.64 14.29Q62.32 12.8 63.65 12Q64.97 11.19 66.82 11.19Q67.76 11.19 68.52 11.29Q69.28 11.39 70.1 11.62ZM79.54 24.15Q76.81 24.15 75.44 22.55Q74.08 20.96 74.08 17.77Q74.08 15.69 74.74 14.21Q75.4 12.73 76.69 11.96Q77.98 11.19 79.76 11.19Q82.54 11.19 83.93 12.78Q85.32 14.37 85.32 17.51Q85.32 19.26 84.91 20.52Q84.49 21.77 83.73 22.58Q82.97 23.39 81.91 23.77Q80.85 24.15 79.54 24.15ZM77.03 17.52Q77.03 20.33 77.7 21.69Q78.37 23.06 79.75 23.06Q80.47 23.06 80.97 22.68Q81.47 22.29 81.78 21.6Q82.09 20.91 82.23 19.96Q82.36 19.02 82.36 17.89Q82.36 16.04 82.07 14.79Q81.78 13.54 81.19 12.91Q80.6 12.27 79.68 12.27Q78.33 12.27 77.68 13.56Q77.03 14.84 77.03 17.52ZM100.64 11.34V11.95Q100.27 12.07 100.11 12.15Q99.96 12.24 99.85 12.38Q99.75 12.51 99.69 12.8Q99.64 13.08 99.64 13.67V24H97.28L93.1 16.78Q92.26 15.32 91.86 14.48H91.78Q91.87 16.48 91.87 18.69V21.68Q91.87 22.38 91.94 22.65Q92.01 22.93 92.19 23.1Q92.37 23.26 92.87 23.39V24H89.37V23.39Q89.71 23.29 89.91 23.18Q90.11 23.07 90.2 22.88Q90.3 22.69 90.33 22.4Q90.36 22.12 90.36 21.68V13.66Q90.36 12.96 90.3 12.7Q90.24 12.43 90.05 12.25Q89.86 12.08 89.37 11.95V11.34H93.12L96.41 17.04Q96.71 17.58 97.2 18.5Q97.7 19.42 98.08 20.23H98.23Q98.12 18.02 98.12 15.39V13.67Q98.12 13.06 98.08 12.79Q98.03 12.52 97.93 12.38Q97.84 12.25 97.67 12.15Q97.51 12.06 97.13 11.95V11.34ZM109.32 11.34Q110.87 11.34 111.91 11.58Q112.95 11.82 113.76 12.34Q114.56 12.86 115.06 13.58Q115.56 14.3 115.8 15.25Q116.04 16.2 116.04 17.39Q116.04 18.84 115.7 19.99Q115.36 21.14 114.68 21.96Q114.08 22.69 113.2 23.17Q112.33 23.64 111.19 23.83Q110.2 24 108.71 24H104.5V23.39Q104.84 23.29 105.04 23.19Q105.24 23.08 105.34 22.89Q105.43 22.7 105.46 22.41Q105.49 22.12 105.49 21.67V13.67Q105.49 13.24 105.47 12.94Q105.44 12.64 105.35 12.46Q105.25 12.27 105.05 12.16Q104.85 12.04 104.5 11.95V11.34ZM108.37 22.88Q108.53 22.91 109.21 22.91Q110.23 22.91 110.93 22.61Q111.45 22.39 111.81 22Q112.41 21.36 112.72 20.34Q113.05 19.22 113.05 17.62Q113.05 15.85 112.58 14.69Q112.11 13.53 111.25 12.97Q110.39 12.42 109.19 12.42Q108.62 12.42 108.37 12.44ZM128.26 13.67Q128.26 12.97 128.2 12.7Q128.14 12.42 127.96 12.25Q127.79 12.09 127.28 11.95V11.34H131.36V11.95Q131.02 12.04 130.83 12.15Q130.63 12.25 130.53 12.45Q130.43 12.64 130.4 12.93Q130.37 13.22 130.37 13.67V19.46Q130.37 20.61 130.19 21.39Q130 22.16 129.61 22.69Q129.22 23.22 128.64 23.55Q128.06 23.87 127.34 24.01Q126.62 24.15 125.72 24.15Q124.4 24.15 123.49 23.87Q122.58 23.6 122.01 23.05Q121.44 22.5 121.17 21.71Q120.89 20.92 120.89 19.68V13.67Q120.89 13.24 120.87 12.94Q120.85 12.64 120.75 12.46Q120.65 12.27 120.45 12.16Q120.25 12.04 119.9 11.95V11.34H124.77V11.95Q124.39 12.05 124.21 12.17Q124.03 12.28 123.94 12.45Q123.84 12.62 123.81 12.89Q123.77 13.15 123.77 13.67V19.8Q123.77 20.53 123.86 21.13Q123.95 21.74 124.2 22.17Q124.45 22.6 124.88 22.83Q125.32 23.06 126 23.06Q126.95 23.06 127.41 22.68Q127.88 22.3 128.07 21.62Q128.26 20.94 128.26 19.58ZM144.35 11.62V14.31H143.08Q142.86 13.27 142.38 12.77Q141.9 12.27 141.12 12.27Q139.65 12.27 138.9 13.68Q138.15 15.08 138.15 17.85Q138.15 20.42 138.84 21.74Q139.52 23.06 140.85 23.06Q141.53 23.06 141.95 22.84Q142.38 22.61 142.64 22.15Q142.89 21.7 143.08 20.87H144.35V23.68Q143.33 23.93 142.48 24.04Q141.64 24.15 140.73 24.15Q138.8 24.15 137.58 23.45Q136.36 22.76 135.78 21.35Q135.2 19.95 135.2 17.79Q135.2 15.78 135.88 14.29Q136.56 12.8 137.89 12Q139.22 11.19 141.06 11.19Q142 11.19 142.76 11.29Q143.52 11.39 144.35 11.62ZM150.85 24V23.39Q151.24 23.32 151.47 23.22Q151.7 23.11 151.81 22.91Q151.92 22.72 151.95 22.42Q151.97 22.12 151.97 21.67V12.42H151.22Q150.67 12.42 150.37 12.55Q150.07 12.68 149.85 12.96Q149.64 13.24 149.48 13.71Q149.32 14.18 149.22 14.59H147.95V11.34H158.87V14.59H157.6Q157.42 13.96 157.32 13.67Q157.22 13.37 157.09 13.16Q156.97 12.95 156.83 12.81Q156.69 12.67 156.53 12.59Q156.37 12.51 156.13 12.46Q155.9 12.42 155.52 12.42H154.85V21.67Q154.85 22.16 154.88 22.42Q154.91 22.67 154.98 22.83Q155.05 22.99 155.16 23.09Q155.27 23.18 155.46 23.26Q155.65 23.34 155.97 23.39V24ZM168.13 24.15Q165.4 24.15 164.03 22.55Q162.66 20.96 162.66 17.77Q162.66 15.69 163.33 14.21Q163.99 12.73 165.28 11.96Q166.57 11.19 168.35 11.19Q171.12 11.19 172.52 12.78Q173.91 14.37 173.91 17.51Q173.91 19.26 173.49 20.52Q173.08 21.77 172.32 22.58Q171.56 23.39 170.5 23.77Q169.44 24.15 168.13 24.15ZM165.61 17.52Q165.61 20.33 166.29 21.69Q166.96 23.06 168.34 23.06Q169.05 23.06 169.56 22.68Q170.06 22.29 170.37 21.6Q170.68 20.91 170.81 19.96Q170.95 19.02 170.95 17.89Q170.95 16.04 170.66 14.79Q170.36 13.54 169.77 12.91Q169.18 12.27 168.27 12.27Q166.92 12.27 166.27 13.56Q165.61 14.84 165.61 17.52ZM182.85 24H177.98V23.39Q178.32 23.29 178.52 23.19Q178.72 23.08 178.82 22.89Q178.92 22.7 178.95 22.41Q178.97 22.12 178.97 21.67V13.67Q178.97 13.24 178.95 12.94Q178.93 12.64 178.83 12.46Q178.73 12.27 178.53 12.16Q178.33 12.04 177.98 11.95V11.34H183.39Q184.48 11.34 185.25 11.49Q186.02 11.64 186.59 11.96Q187.07 12.22 187.41 12.61Q187.74 13.01 187.92 13.53Q188.1 14.05 188.1 14.75Q188.1 15.66 187.78 16.31Q187.46 16.96 186.92 17.39Q186.38 17.82 185.47 18.2V18.29Q186.15 18.59 186.6 19.09Q187.05 19.58 187.42 20.34L188 21.61Q188.39 22.45 188.78 22.87Q189.16 23.29 189.69 23.39V24H186.12Q185.58 23.26 184.9 21.79L184.18 20.21Q183.85 19.5 183.62 19.2Q183.39 18.91 183.14 18.8Q182.9 18.68 182.39 18.68H181.85V21.67Q181.85 22.37 181.91 22.65Q181.98 22.92 182.16 23.09Q182.35 23.26 182.85 23.39ZM181.85 12.44V17.6H182.77Q183.51 17.6 183.99 17.4Q184.47 17.2 184.76 16.84Q185.04 16.49 185.15 16Q185.25 15.52 185.25 14.95Q185.25 13.68 184.66 13.05Q184.07 12.42 182.9 12.42Q182.1 12.42 181.85 12.44ZM195.28 10.71Q195.5 11.45 195.5 12.12Q195.5 12.79 195.25 13.35Q195 13.92 194.51 14.42Q194.01 14.93 193.18 15.5L192.43 14.7Q192.86 14.24 193.07 13.67Q193.28 13.1 193.28 12.34Q193.28 11.9 193.24 11.52Q193.2 11.13 193.11 10.71ZM200.57 20.87Q200.81 21.98 201.35 22.52Q201.89 23.06 202.94 23.06Q203.49 23.06 203.92 22.88Q204.36 22.69 204.62 22.28Q204.89 21.87 204.89 21.24Q204.89 20.67 204.67 20.25Q204.46 19.83 203.99 19.44Q203.51 19.06 202.67 18.64Q201.95 18.28 201.36 17.89Q200.78 17.5 200.36 17.03Q199.95 16.56 199.72 16Q199.5 15.45 199.5 14.75Q199.5 13.61 200.06 12.81Q200.63 12.01 201.7 11.6Q202.77 11.19 204.18 11.19Q205.01 11.19 205.76 11.28Q206.51 11.36 207.48 11.59V14.28H206.21Q206.03 13.54 205.76 13.11Q205.48 12.68 205.07 12.48Q204.67 12.27 204.04 12.27Q203.51 12.27 203.1 12.46Q202.68 12.64 202.44 13.01Q202.2 13.38 202.2 13.9Q202.2 14.44 202.41 14.83Q202.61 15.22 203.11 15.6Q203.6 15.98 204.54 16.46Q205.68 17.05 206.33 17.62Q206.98 18.19 207.3 18.86Q207.61 19.54 207.61 20.43Q207.61 21.57 207.08 22.41Q206.55 23.25 205.54 23.7Q204.53 24.15 203.2 24.15Q202.25 24.15 201.23 24.04Q200.2 23.94 199.3 23.73V20.87Z"/><path fill="#f4ebda" d="M80.3 48.51Q81.33 49.22 81.98 50.29Q82.62 51.36 82.62 52.81Q82.62 54.55 81.89 55.75Q81.16 56.95 79.79 57.65Q78.34 58.39 76.44 58.69Q74.55 59 71.99 59H60.11V57.74Q60.61 57.69 61.37 57.6Q62.13 57.5 62.43 57.37Q63.03 57.13 63.25 56.74Q63.46 56.34 63.46 55.71V39.6Q63.46 39.02 63.29 38.63Q63.11 38.25 62.43 37.96Q61.93 37.75 61.27 37.61Q60.61 37.47 60.11 37.39V36.14H72.54Q77.22 36.14 79.3 37.42Q81.38 38.71 81.38 41.23Q81.38 42.39 80.91 43.27Q80.45 44.14 79.58 44.79Q78.79 45.38 77.69 45.82Q76.6 46.25 75.34 46.54V46.85Q76.6 46.98 77.95 47.41Q79.3 47.83 80.3 48.51ZM75.11 41.63Q75.11 39.73 74.04 38.67Q72.97 37.6 70.83 37.6Q70.52 37.6 70.03 37.63Q69.54 37.65 69.18 37.67V46.14H70.02Q72.63 46.14 73.87 44.93Q75.11 43.71 75.11 41.63ZM76.24 52.6Q76.24 50.22 74.82 48.95Q73.41 47.67 70.75 47.67Q70.44 47.67 69.93 47.7Q69.43 47.72 69.18 47.74V56.1Q69.33 56.7 70.09 57.11Q70.84 57.52 71.92 57.52Q73.84 57.52 75.04 56.23Q76.24 54.94 76.24 52.6ZM108.63 38.68Q110.32 40.23 111.31 42.42Q112.3 44.61 112.3 47.41Q112.3 49.91 111.46 52.17Q110.63 54.42 109.05 56.05Q107.39 57.74 105.15 58.69Q102.91 59.63 99.81 59.63Q97.32 59.63 95.09 58.81Q92.87 57.98 91.18 56.42Q89.5 54.89 88.52 52.7Q87.54 50.51 87.54 47.82Q87.54 45.01 88.49 42.73Q89.45 40.45 91.13 38.83Q92.79 37.23 95.07 36.37Q97.35 35.51 99.93 35.51Q102.49 35.51 104.74 36.34Q106.98 37.18 108.63 38.68ZM104.49 55.04Q105.21 53.57 105.53 51.72Q105.86 49.86 105.86 47.53Q105.86 45.55 105.57 43.67Q105.29 41.79 104.62 40.32Q103.92 38.86 102.78 37.97Q101.63 37.09 99.93 37.09Q97.01 37.09 95.5 39.85Q93.98 42.61 93.98 47.66Q93.98 49.8 94.31 51.7Q94.64 53.6 95.35 55.02Q96.08 56.45 97.19 57.25Q98.3 58.05 99.93 58.05Q101.52 58.05 102.67 57.24Q103.81 56.44 104.49 55.04ZM138.08 38.68Q139.77 40.23 140.77 42.42Q141.76 44.61 141.76 47.41Q141.76 49.91 140.92 52.17Q140.08 54.42 138.5 56.05Q136.84 57.74 134.6 58.69Q132.36 59.63 129.27 59.63Q126.77 59.63 124.55 58.81Q122.32 57.98 120.63 56.42Q118.96 54.89 117.97 52.7Q116.99 50.51 116.99 47.82Q116.99 45.01 117.95 42.73Q118.91 40.45 120.58 38.83Q122.24 37.23 124.52 36.37Q126.8 35.51 129.38 35.51Q131.94 35.51 134.19 36.34Q136.44 37.18 138.08 38.68ZM133.94 55.04Q134.67 53.57 134.99 51.72Q135.31 49.86 135.31 47.53Q135.31 45.55 135.03 43.67Q134.75 41.79 134.07 40.32Q133.38 38.86 132.23 37.97Q131.09 37.09 129.38 37.09Q126.46 37.09 124.95 39.85Q123.44 42.61 123.44 47.66Q123.44 49.8 123.77 51.7Q124.1 53.6 124.8 55.02Q125.53 56.45 126.64 57.25Q127.75 58.05 129.38 58.05Q130.98 58.05 132.12 57.24Q133.26 56.44 133.94 55.04ZM167.67 42.68H166.42Q165.93 41.21 164.82 39.54Q163.72 37.86 162.78 37.73Q162.27 37.67 161.51 37.62Q160.75 37.57 160.2 37.57H159.45V55.5Q159.45 56.08 159.66 56.53Q159.87 56.97 160.48 57.23Q160.85 57.37 161.63 57.53Q162.41 57.68 162.96 57.74V59H150.21V57.74Q150.68 57.69 151.53 57.61Q152.37 57.52 152.68 57.39Q153.31 57.13 153.52 56.7Q153.73 56.26 153.73 55.66V37.57H152.97Q152.42 37.57 151.66 37.62Q150.91 37.67 150.39 37.73Q149.46 37.86 148.35 39.54Q147.25 41.21 146.75 42.68H145.51V36.14H167.67ZM199.29 59H186.94V57.74Q187.34 57.71 188.11 57.65Q188.89 57.58 189.18 57.45Q189.77 57.21 190 56.82Q190.22 56.42 190.22 55.81V47.93H180.46V55.63Q180.46 56.18 180.69 56.62Q180.93 57.05 181.49 57.29Q181.8 57.42 182.54 57.57Q183.28 57.71 183.75 57.74V59H171.39V57.74Q171.79 57.73 172.57 57.64Q173.35 57.55 173.71 57.42Q174.29 57.21 174.51 56.78Q174.74 56.36 174.74 55.78V39.6Q174.74 39.04 174.54 38.65Q174.34 38.26 173.71 37.97Q173.24 37.76 172.48 37.59Q171.73 37.42 171.39 37.39V36.14H183.75V37.39Q183.25 37.42 182.55 37.55Q181.86 37.68 181.49 37.79Q180.86 38 180.66 38.46Q180.46 38.92 180.46 39.44V46.27H190.22V39.6Q190.22 39.04 190.01 38.65Q189.8 38.26 189.18 37.97Q188.76 37.78 188.06 37.61Q187.35 37.44 186.94 37.39V36.14H199.29V37.39Q198.78 37.42 198.13 37.53Q197.49 37.63 196.97 37.79Q196.36 38 196.15 38.46Q195.94 38.91 195.94 39.44V55.63Q195.94 56.21 196.15 56.62Q196.36 57.02 196.97 57.29Q197.36 57.45 198.09 57.58Q198.83 57.71 199.29 57.74Z"/><path fill="#ffd28a" d="M213 52h24v1.4h-24z"/></symbol></svg>
+  <header class="topbar">
+    <div class="top-inner">
+      <div class="identity"><svg class="booth-wordmark" viewBox="0 0 241 66" role="img" aria-label="Conductor’s Booth"><use href="#booth-wordmark"/></svg></div>
+      <div class="top-tools">
+        <span id="chat" class="connection">Connecting to DGG</span>
+        <button id="open-api-settings" type="button" aria-haspopup="dialog">
+          <span>API connections</span><span id="key-warning" hidden>DinkDonk key needed</span>
+        </button>
+        <details class="overlay-menu">
+          <summary>OBS overlays</summary>
+          <div class="overlay-menu-panel">
+            <label class="poll-check"><input id="overlay-standby" type="checkbox" checked> Show standby screen between rounds</label>
+            <div><a href="/overlay" target="_blank" rel="noopener">Default<small class="overlay-size">Width × height: 640 × 1080 px</small></a><button type="button" data-copy="/overlay" aria-label="Copy Default overlay URL">Copy URL</button></div>
+            <div><a href="/overlay?style=glass" target="_blank" rel="noopener">Glass<small class="overlay-size">Width × height: 640 × 1080 px</small></a><button type="button" data-copy="/overlay?style=glass" aria-label="Copy Glass overlay URL">Copy URL</button></div>
+            <div><a href="/overlay?style=wide_glass" target="_blank" rel="noopener">Wide Glass<small class="overlay-size">Width × height: 1280 × 1080 px</small></a><button type="button" data-copy="/overlay?style=wide_glass" aria-label="Copy Wide Glass overlay URL">Copy URL</button></div>
+            <div><a href="/overlay?style=expanded" target="_blank" rel="noopener">Wide default<small class="overlay-size">Width × height: 840 × 1080 px</small></a><button type="button" data-copy="/overlay?style=expanded" aria-label="Copy Wide default overlay URL">Copy URL</button></div>
+            <div><a href="/overlay?style=1080p" target="_blank" rel="noopener">1080p<small class="overlay-size">Width × height: 1920 × 1080 px</small></a><button type="button" data-copy="/overlay?style=1080p" aria-label="Copy 1080p overlay URL">Copy URL</button></div>
+            <div><a href="/overlay?style=ribbon" target="_blank" rel="noopener">Movie ribbon<small class="overlay-size">Width × height: 1920 × 1080 px</small></a><button type="button" data-copy="/overlay?style=ribbon" aria-label="Copy movie ribbon overlay URL">Copy URL</button></div>
+            <div><a href="/overlay?style=ribbon&amp;ribbon_rules" target="_blank" rel="noopener">Ribbon + rules<small class="overlay-size">Width × height: 1920 × 1080 px</small></a><button type="button" data-copy="/overlay?style=ribbon&amp;ribbon_rules" aria-label="Copy ribbon with rules overlay URL">Copy URL</button></div>
+            <section class="overlay-wheel-menu" aria-label="Wheel finale source">
+              <div><a href="/overlay?style=wheel" target="_blank" rel="noopener">Wheel finale<small class="overlay-size">1920 × 1080 px · Shows when the wheel is ready</small></a><button type="button" data-copy="/overlay?style=wheel" aria-label="Copy wheel overlay URL">Copy URL</button></div>
+              <label class="poll-check"><input id="overlay-wheel-standby" type="checkbox"> Show standby when the wheel is idle</label>
+            </section>
+            <p class="help overlay-size-help">Use these dimensions in the OBS Browser Source properties. The ribbons sit at the bottom of a transparent full-size canvas.</p>
+            <p id="copy-status" class="help" role="status" hidden></p>
+          </div>
+        </details>
+      </div>
+    </div>
+  </header>
+  <main class="desk">
+    <details id="host-round-flow" class="host-round-flow" open hidden>
+      <summary>
+        <span>Round flow</span>
+        <span class="host-flow-toggle" aria-hidden="true"><span>Show diagram</span><span>Hide diagram</span></span>
+      </summary>
+      <ol class="settings-flow" data-round-flow aria-label="Current round flow"></ol>
+    </details>
+    <section class="heading">
+      <div><h1 id="host-title">Movie requests</h1><p>Collect suggestions from Destiny.gg and run the vote on DinkDonk.</p></div>
+      <div class="heading-actions">
+        <div class="round-state" id="phase">Loading</div>
+        <button id="connect-dink" type="button" class="primary" hidden>Add DinkDonk key</button>
+        <button id="start" class="primary" type="submit" form="rules" hidden>Start suggestions</button>
+        <button id="start-demo" type="submit" form="rules" hidden>Try a demo</button>
+        <button id="resume" class="primary" type="submit" form="rules" hidden>Apply rules and reopen</button>
+        <button id="prepare-round" type="button" hidden>Prepare new round</button>
+        <button id="end-demo" type="button" hidden>End demo</button>
+      </div>
+    </section>
+    <p class="notice" id="notice" role="alert" hidden></p>
+    <p class="update-notice" id="server-update" role="status" hidden>Restart Movie Requests to finish applying the latest update. Your saved round will be kept.</p>
+    <p id="workflow-status" class="workflow-status" role="status"></p>
+    <p id="setup-publish-plan" class="help setup-publish-plan" hidden></p>
+    <section id="vote-focus" class="vote-focus" aria-labelledby="vote-focus-title" hidden></section>
+    <div id="head-to-head-controls" class="head-to-head-controls" hidden>
+      <button id="publish-head-to-head" type="button" aria-describedby="head-to-head-matchup">Run a 1v1 vote</button>
+      <p id="head-to-head-matchup" class="help"></p>
+    </div>
+    <section id="host-wheel" class="weighted-wheel" aria-label="Weighted wheel" hidden></section>
+    <div id="wheel-controls" class="wheel-controls" hidden>
+      <button id="spin-wheel" type="button" class="primary">Spin weighted wheel</button>
+      <label class="poll-check"><input id="wheel-sound" type="checkbox" checked> Wheel sound on this page</label>
+    </div>
+    <form id="recovery" class="recovery publish-recovery" hidden>
+      <h2>Recover publication</h2>
+      <p class="help" id="recovery-help"></p>
+      <div class="compact-form">
+        <label>Existing poll ID<input name="id" maxlength="5" placeholder="e.g. k7Qm2"></label>
+        <button type="submit">Reconnect to poll</button>
+        <button id="retry-publish" type="button">Retry publication</button>
+        <button id="abort" type="button" class="quiet">End this round</button>
+      </div>
+    </form>
+    <div class="layout">
+      <div class="host-main">
+      <section id="polls" class="polls" aria-label="Poll history" hidden></section>
+      <details id="queue-disclosure" open>
+        <summary id="queue-summary" hidden>View request queue</summary>
+      <section class="queue" aria-labelledby="queue-title">
+        <div class="queue-head">
+          <h2 id="queue-title">Request queue</h2>
+          <div class="queue-head-actions">
+            <span class="shortlist-count" id="shortlist-count">0 approved</span>
+            <button id="add-demo-five" type="button" hidden>Add 5 demo titles</button>
+          </div>
+        </div>
+        <div id="publish-panel" class="publish-panel" hidden>
+          <div><h3>First poll</h3><p id="publish-target" class="help"></p><p id="publish-readiness" class="help"></p></div>
+          <div class="publish-actions">
+            <button id="publish" type="button" class="primary">Publish first poll</button>
+            <button id="publish-wheel-demo" type="button" aria-describedby="demo-publish-note" hidden>Run wheel demo</button>
+            <a class="round-controls-link" href="#round-controls">Round controls</a>
+            <p id="demo-publish-note" class="help" hidden>Nothing publishes to DinkDonk.</p>
+          </div>
+          <div id="host-approval-progress" class="approval-progress host-approval-progress" hidden>
+            <div><strong></strong><span></span></div><progress aria-label="Approvals toward automatic publication"></progress>
+          </div>
+        </div>
+        <div class="filters" aria-label="Filter requests">
+          <button type="button" data-filter="pending" aria-pressed="false">Needs review <span>0</span></button>
+          <button type="button" data-filter="all" aria-pressed="true">All <span>0</span></button>
+          <button type="button" data-filter="approved" aria-pressed="false">Approved <span>0</span></button>
+          <button type="button" data-filter="rejected" aria-pressed="false">Rejected <span>0</span></button>
+        </div>
+        <details class="queue-entry-panel" id="host-movie" hidden>
+          <summary id="host-movie-label">Add a movie</summary>
+          <form id="host-movie-form">
+            <label for="host-movie-query">Title, title and year, or IMDb link</label>
+            <div class="host-movie-fields">
+              <input id="host-movie-query" name="query" type="text" placeholder="The Thing (1982)" required maxlength="240" autocomplete="off">
+            </div>
+            <div class="field">
+              <label for="host-movie-mode">How to add it</label>
+              <select id="host-movie-mode" name="mode"><option value="queue">Check rules and add to queue</option><option value="approve">Approve directly</option></select>
+            </div>
+            <p id="host-movie-help" class="help">Follows the round’s approval mode. Host additions are exempt from the viewer limit.</p>
+            <label id="host-movie-enforce" class="poll-check" hidden><input name="enforceRules" type="checkbox" checked> Require title to pass round rules</label>
+            <button id="host-movie-submit" type="submit">Add to queue</button>
+          </form>
+        </details>
+        <div id="host-choice-card" class="choice-card" hidden></div>
+        <details id="named-choices" class="queue-entry-panel" hidden>
+          <summary>Named choices <span id="named-choice-count"></span></summary>
+          <div class="named-choices-content">
+            <p id="named-choice-help" class="help"></p>
+            <form id="named-choice-form" class="compact-form">
+              <label>Chat username<input name="username" maxlength="33" placeholder="e.g. ViewerName" required autocomplete="off"></label>
+              <button type="submit">Add choice</button>
+            </form>
+            <ul id="named-choice-list"></ul>
+          </div>
+        </details>
+        <div class="queue-search">
+          <label for="queue-search" class="sr-only">Search movie requests</label>
+          <input id="queue-search" type="search" placeholder="Search title, viewer or rejection reason" autocomplete="off">
+          <p id="queue-results" class="help" hidden></p>
+        </div>
+        <div id="rows"></div>
+        <div class="empty" id="empty">
+          <div class="empty-ticket" aria-hidden="true"></div>
+          <h3 id="empty-title">Ready when you are</h3>
+          <p id="empty-text">Start suggestions, then viewers can use <code>!rqmovie</code> in DGG chat.</p>
+        </div>
+
+      </section>
+      </details>
+      </div>
+      <aside class="setup" id="round-controls" aria-labelledby="setup-title">
+        <div class="setup-head"><h2 id="setup-title">Round setup</h2><span id="setup-status">Editable</span></div>
+        <button id="review-all-settings" class="review-all-settings" type="button" aria-haspopup="dialog">Review all settings</button>
+        <div class="session-actions" id="session-actions" hidden>
+          <button id="add-demo" type="button" hidden>Add sample requests</button>
+          <button id="conductors-choice" type="button" aria-pressed="false" hidden>Add Conductors Choice</button>
+          <button id="pause" type="button">Pause and edit rules</button>
+          <button id="stop" type="button" class="quiet">Close suggestions</button>
+          <button id="reopen-suggestions" type="button" hidden>Reopen suggestions</button>
+          <p class="help" id="poll-summary"></p>
+        </div>
+        <p id="demo-help" class="help demo-help" hidden></p>
+        <details id="demo-controls" class="demo-controls" hidden>
+          <summary>Demo controls</summary>
+          <form id="demo-chat-form" hidden>
+            <label>Sample chat username<input name="username" value="DemoViewer" maxlength="32" required autocomplete="off"></label>
+            <label>Simulated chat message<input name="command" maxlength="270" required autocomplete="off"></label>
+            <button type="submit">Send locally</button>
+          </form>
+          <form id="demo-settings-form">
+            <label>Demo vote timing<select name="timing">
+              <option value="quick">Quick votes · 12 seconds</option><option value="configured">Use configured durations</option>
+            </select></label>
+            <label>Demo vote outcome<select name="outcome">
+              <option value="automatic">Automatic sample votes</option><option value="leader">Clear winner</option>
+              <option value="tie">Exact runoff tie</option><option value="close">Close runoff finish</option>
+              <option value="shared">Shared final result</option><option value="empty">No votes</option>
+            </select></label>
+            <label class="poll-check"><input name="sampleHistory" type="checkbox"> Use sample watch history and release dates</label>
+            <p id="demo-fixture-help" class="help" hidden>Try The Thing or Alien for past showings. Use Demo Digital, Demo Theatrical, or Demo Unverified for US release checks.</p>
+            <button type="submit">Apply demo settings</button>
+            <button id="close-demo-vote" type="button" hidden>Close demo vote now</button>
+          </form>
+        </details>
+        <form id="viewer-limit-form" hidden>
+          <label for="viewer-limit-value">Max approved per viewer</label>
+          <input id="viewer-limit-value" name="perPerson" type="number" min="1" max="1000" placeholder="Unlimited" aria-describedby="active-viewer-limit">
+          <button type="submit" aria-label="Apply viewer limit">Apply limit</button>
+          <p id="active-viewer-limit" class="help" role="status"></p>
+        </form>
+        <form id="rules">
+          <fieldset id="controls">
+            <legend class="sr-only">Round rules</legend>
+            <div id="quick-settings">
+              <div class="field">
+                <label for="mode">Approval mode</label>
+                <select name="mode" id="mode"><option value="manual">Review eligible requests</option><option value="auto">Auto-approve eligible requests</option></select>
+              </div>
+              <div class="field">
+                <label for="ballot-mode">Ballot entries</label>
+                <select id="ballot-mode" name="ballotMode" aria-describedby="ballot-entries-help">
+                  <option value="movies">Titles + named choices</option>
+                  <option value="people">People’s choices only</option>
+                </select>
+                <p id="ballot-entries-help" class="help">Approved titles go on the ballot. If a named choice wins, that viewer picks what to watch.</p>
+              </div>
+              <div id="blind-booking-settings" class="field">
+                <label for="ballot-format">Ballot format</label>
+                <select id="ballot-format" name="blindBooking" aria-describedby="blind-booking-help">
+                  <option value="false">Standard · Show titles</option>
+                  <option value="true">Blind Booking · Show clues</option>
+                </select>
+                <p id="blind-booking-help" class="help">Standard shows titles. Blind Booking shows clues and reveals the winning title at the end.</p>
+                <fieldset id="blind-clues" class="blind-clues" hidden>
+                  <legend>Clues on the ballot</legend>
+                  <label class="poll-check"><input type="checkbox" data-blind-clue="genre" checked> Genre</label>
+                  <label class="poll-check"><input type="checkbox" data-blind-clue="runtime" checked> Runtime band</label>
+                  <label class="poll-check"><input type="checkbox" data-blind-clue="score" checked> TMDB score</label>
+                  <label class="poll-check"><input type="checkbox" data-blind-clue="language" checked> Original language</label>
+                  <label class="poll-check"><input type="checkbox" data-blind-clue="certification" checked> US age rating</label>
+                  <label class="poll-check"><input type="checkbox" data-blind-clue="keywords" checked> Plot keywords</label>
+                  <label class="poll-check"><input type="checkbox" data-blind-clue="decade"> Release decade</label>
+                </fieldset>
+              </div>
+              <div class="field">
+                <label for="media-mode">Accept requests for</label>
+                <select id="media-mode" name="mediaMode" aria-describedby="media-help">
+                  <option value="movie">Movies only</option>
+                  <option value="mixed">Movies and TV shows</option>
+                  <option value="tv">TV shows only</option>
+                </select>
+                <p id="media-help" class="help" hidden></p>
+              </div>
+              <div class="field-pair">
+                <label>Max approved per viewer<input name="perPerson" type="number" min="1" max="1000" placeholder="Unlimited" aria-describedby="viewer-limit-help"></label>
+                <label>Auto-publish after<input name="autoAt" type="number" min="2" placeholder="Manual" aria-describedby="auto-publish-help"></label>
+              </div>
+              <p class="help" id="auto-publish-help">Auto-publish counts approved titles. Leave blank to publish manually.</p>
+              <p id="viewer-limit-help" class="help"></p>
+              <div class="field-pair quick-eligibility" id="quick-eligibility-rules">
+                <label>Max runtime <span>(min)</span><input name="runtime" type="number" min="1" max="10000" list="runtime-presets" placeholder="Any"></label>
+                <label>Rewatch gap <span>(months)</span><input name="months" type="number" min="1" max="1200" list="month-presets" placeholder="Off"></label>
+              </div>
+              <div class="field" id="past-showings-setting">
+                <label for="maxShowings">Max past showings</label>
+                <input id="maxShowings" name="maxShowings" type="number" min="0" max="100000" placeholder="Off">
+              </div>
+            </div>
+            <div class="wheel-setup">
+              <button id="wheel-setup-toggle" class="wheel-setup-toggle" type="button" aria-expanded="false" aria-controls="wheel-setup-fields" aria-describedby="wheel-intro">
+                <svg viewBox="0 0 28 28" width="26" height="26" aria-hidden="true" focusable="false">
+                  <circle class="wheel-icon-base" cx="14" cy="15" r="10" stroke="currentColor" stroke-width="1.4"/>
+                  <path d="M14 15V5a10 10 0 0 1 10 10ZM14 15v10A10 10 0 0 1 4 15Z" fill="currentColor"/>
+                  <circle class="wheel-icon-base" cx="14" cy="15" r="2" stroke="currentColor"/>
+                  <path d="M11 2h6l-3 5Z" fill="#ffd28a"/>
+                </svg>
+                <span>Wheel finale</span><span id="wheel-setup-state">Off</span>
+              </button>
+              <p class="help" id="wheel-intro">If enabled, vote results set the odds on a wheel that picks the winner.</p>
+              <div id="wheel-setup-fields" hidden>
+                <div class="field">
+                  <label for="wheel-after">Finish the round</label>
+                  <select id="wheel-after" name="wheelAfter" aria-describedby="wheel-plan">
+                    <option value="off">Standard poll and tiebreaker</option>
+                    <option value="second">First vote → Ranked vote → Wheel</option>
+                    <option value="first">First vote → Wheel</option>
+                  </select>
+                  <p class="help" id="wheel-plan"></p>
+                </div>
+                <div class="field" id="wheel-mode-field" hidden>
+                  <label for="wheel-mode">Wheel mode</label>
+                  <select id="wheel-mode" name="wheelMode" aria-describedby="wheel-mode-help">
+                    <option value="winner">First spin wins</option>
+                    <option value="elimination">Last one standing wins</option>
+                  </select>
+                  <p class="help" id="wheel-mode-help"></p>
+                </div>
+                <div class="field" id="wheel-size-field" hidden>
+                  <label for="wheel-size">Wheel spots after the ranked vote</label>
+                  <input id="wheel-size" name="wheelSize" type="number" min="2" max="9007199254740991" placeholder="All scored choices" aria-describedby="wheel-size-help">
+                  <p id="wheel-size-help" class="help">The highest-scoring choices reach the wheel. A random draw fills the last spots if scores tie at the cutoff.</p>
+                </div>
+              </div>
+            </div>
+            <datalist id="runtime-presets"><option value="90"><option value="120"><option value="150"><option value="180"></datalist>
+            <datalist id="month-presets"><option value="12"><option value="18"><option value="24"><option value="36"></datalist>
+            <details id="rule-editor" class="rule-editor">
+              <summary><span id="rule-editor-label">Advanced settings</span></summary>
+              <details class="rule-group" id="years-group">
+                <summary>Release years <span id="year-summary">Any year</span></summary>
+                <div class="section-reset"><button type="button" class="quiet" data-reset-section="years" aria-label="Reset release years">Reset</button></div>
+                <div class="field"><label for="year-preset">Fill from a preset</label><select id="year-preset"><option value="">Choose a range</option></select></div>
+                <div class="field-pair">
+                  <label>From year<input name="yearFrom" type="number" min="1800" max="2199" placeholder="Any"></label>
+                  <label>Through year<input name="yearTo" type="number" min="1800" max="2199" placeholder="Any"></label>
+                </div>
+              </details>
+              <details class="rule-group" id="genre-group">
+                <summary>Genres <span id="genre-summary">Any</span></summary>
+                <div class="section-reset"><button type="button" class="quiet" data-reset-section="genres" aria-label="Reset genres">Reset</button></div>
+                <div class="field"><label for="genreMode">Genre filter</label><select id="genreMode"><option value="include">Include selected genres</option><option value="exclude">Exclude selected genres</option></select></div>
+                <div id="genres" class="genre-list"></div>
+              </details>
+              <details class="rule-group" id="rewatch-group">
+                <summary>Rewatch exceptions <span id="exceptions-summary">Off</span></summary>
+                <div class="section-reset"><button type="button" class="quiet" data-reset-section="exceptions" aria-label="Reset rewatch exceptions">Reset</button></div>
+                <div class="field">
+                  <label for="lowVotes">Allow recent rewatches with at most this many watched votes</label>
+                  <input id="lowVotes" name="lowVotes" type="number" min="0" max="100000" placeholder="Off">
+                  <p class="help" id="low-votes-status"></p>
+                </div>
+                <p class="help">Only showings inside this window count toward the rewatch gap.</p>
+                <div class="field-pair">
+                  <label>From<input name="from" type="time"></label>
+                  <label>Until<input name="to" type="time"></label>
+                </div>
+              </details>
+            <details class="rule-group" id="poll-group">
+              <summary>Poll settings <span id="poll-settings-summary">2 rounds</span></summary>
+              <div class="section-reset"><button type="button" class="quiet" data-reset-section="polls" aria-label="Reset poll settings to defaults">Reset</button></div>
+              <div id="poll-settings"></div>
+              <div hidden>
+                <div class="field" id="runoff-spots-field">
+                  <label for="runoff-size" id="runoff-spots-label">Runoff spots</label>
+                  <input id="runoff-size" name="runoffSize" type="number" min="2" placeholder="Automatic" aria-describedby="runoff-help">
+                  <p id="runoff-help" class="help"></p>
+                </div>
+                <div class="field" id="tiebreak-settings">
+                  <label class="poll-check"><input id="auto-tiebreak" name="autoTiebreak" type="checkbox" checked> Open a tiebreaker automatically</label>
+                  <div class="field" id="tiebreak-margin-field">
+                    <label for="tiebreak-margin">Tiebreaker margin (%)</label>
+                    <input id="tiebreak-margin" name="tiebreakMargin" type="number" min="0" max="100" step="any" value="0" aria-describedby="tiebreak-margin-help">
+                  </div>
+                  <p id="tiebreak-margin-help" class="help"></p>
+                </div>
+              </div>
+              <div class="poll-shared-settings">
+                <div class="poll-settings-subgroup">
+                    <h3>Publishing</h3>
+                  <div class="field">
+                    <label for="poll-visibility">Who can see poll results</label>
+                    <select id="poll-visibility"><option value="public">Public</option><option value="conductor">Conductors</option><option value="admin">Admins</option></select>
+                  </div>
+                  <label class="poll-check"><input id="poll-broadcast" type="checkbox"> Post poll links in DGG chat</label>
+                  <label class="poll-check"><input id="poll-shuffle" type="checkbox"> Shuffle choices in all polls</label>
+                </div>
+                <div class="poll-settings-subgroup">
+                    <h3>Time zone</h3>
+                  <div class="field">
+                    <label for="zone">Time zone for poll titles and showing times</label>
+                    <select name="zone" id="zone" required>
+                      <option value="UTC">UTC</option>
+                      <option value="Europe/Berlin">Central European time</option>
+                      <option value="America/New_York">EST/EDT (Miami)</option>
+                      <option value="America/Los_Angeles">PST/PDT (Los Angeles)</option>
+                      <option value="Pacific/Auckland">NZST/NZDT (Auckland)</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+            </details>
+          <button id="restore-defaults" type="button" class="quiet settings-reset">Restore default settings</button>
+          <p id="reset-help" class="help" hidden></p>
+          </details>
+          </fieldset>
+          <dialog id="settings-review" class="settings-review" aria-labelledby="settings-review-title">
+            <header class="settings-review-header">
+              <div><h2 id="settings-review-title">Round settings</h2><p id="settings-review-status" class="help"></p></div>
+              <div class="settings-review-actions">
+                <button id="review-pause" type="button" hidden>Pause to edit</button>
+                <button id="close-settings-review" type="button" autofocus>Close settings</button>
+              </div>
+            </header>
+            <nav class="settings-review-nav" aria-label="Round settings sections">
+                <button type="button" data-settings-jump="settings-flow-title">Round flow</button>
+                <button type="button" data-settings-jump="review-requests">Requests</button>
+                <button type="button" data-settings-jump="review-eligibility">Eligibility</button>
+                <button type="button" data-settings-jump="review-polls">Polls and tiebreaker</button>
+                <button type="button" data-settings-jump="review-finale">Wheel finale</button>
+            </nav>
+            <div class="settings-review-body">
+              <section class="settings-flow-section" aria-labelledby="settings-flow-title">
+                <h3 id="settings-flow-title">Current round flow</h3>
+                <ol id="settings-flow" class="settings-flow" data-round-flow></ol>
+                <p id="settings-flow-note" class="help" hidden></p>
+              </section>
+              <fieldset id="settings-review-fields">
+                <legend class="sr-only">Edit round settings</legend>
+                <section id="review-requests" class="review-section"><h3>Requests</h3><div id="review-quick-slot"></div></section>
+                <section id="review-eligibility" class="review-section"><h3>Eligibility</h3><div id="review-eligibility-basics"></div><div id="review-eligibility-slot"></div></section>
+                <section id="review-polls" class="review-section"><h3>Polls and tiebreaker</h3><div id="review-polls-slot"></div></section>
+                <section id="review-finale" class="review-section"><h3>Wheel finale</h3><div id="review-wheel-slot"></div></section>
+                <div id="review-reset-slot"></div>
+              </fieldset>
+            </div>
+            <footer class="settings-review-footer">
+              <div>
+                <p id="settings-draft" class="help" role="status"></p>
+                <p id="settings-publish-warning" class="help" hidden></p>
+                <p id="settings-apply-error" class="help" role="alert" hidden></p>
+              </div>
+              <div id="settings-draft-actions" class="settings-review-actions" hidden>
+                <button id="keep-settings-draft" type="button">Keep editing later</button>
+                <button id="apply-settings-review" type="button" class="primary">Apply rules and reopen</button>
+              </div>
+            </footer>
+          </dialog>
+          <details class="host-rules">
+            <summary>Round settings summary</summary>
+            <dl id="rule-summary" class="round-rules-list"></dl>
+          </details>
+          <section id="announcement" class="announcement" aria-labelledby="announcement-heading" hidden>
+            <h3 id="announcement-heading">DGG announcement</h3>
+            <button type="button" id="copy-announcement" aria-label="Copy DGG announcement">
+              <span id="announcement-text"></span>
+              <span class="announcement-copy">Copy message</span>
+            </button>
+            <p id="announcement-status" class="help" role="status" hidden></p>
+          </section>
+          <p id="pause-help" class="help" hidden>Reopening rechecks rejected movies too. Newly eligible requests may exceed the per-viewer limit; host declines stay declined.</p>
+        </form>
+      </aside>
+    </div>
+  </main>
+  <dialog id="credentials" class="api-dialog" aria-labelledby="api-title" aria-describedby="api-intro">
+    <header class="api-heading">
+      <div><h2 id="api-title">API connections</h2><p id="api-intro" class="help">Keys are saved on this computer and kept when you restart or update the app.</p></div>
+      <button id="close-api-settings" type="button" autofocus>Close</button>
+    </header>
+    <form id="keys" autocomplete="off">
+      <p id="api-warning" class="api-warning" hidden>Add a DinkDonk key to start a live round. You can try a demo without a key.</p>
+      <p id="api-locked" class="help" hidden></p>
+      <div class="api-field">
+        <div class="api-field-heading"><label for="dink-api-key">DinkDonk API key</label><span id="dink-key-status" class="api-key-status"></span></div>
+        <p id="dink-key-help" class="help">Sign in to <a href="https://dinkdonk.mov/" target="_blank" rel="noopener noreferrer">DinkDonk</a>, open your account’s API key settings, and paste your key here. It’s required for live polls and watch history.</p>
+        <input id="dink-api-key" name="dink" type="password" maxlength="4096" autocomplete="off" spellcheck="false" aria-describedby="dink-key-help dink-key-status" placeholder="Paste your DinkDonk key">
+      </div>
+      <div class="api-field">
+        <div class="api-field-heading"><label for="tmdb-api-key">TMDB read token or v3 key</label><span id="tmdb-key-status" class="api-key-status"></span></div>
+        <p id="tmdb-key-help" class="help">Copy it from <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener noreferrer">TMDB account → API</a>. It enables TV requests and automatic US digital-release checks. Basic movie lookup works without it.</p>
+        <input id="tmdb-api-key" name="tmdb" type="password" maxlength="4096" autocomplete="off" spellcheck="false" aria-describedby="tmdb-key-help tmdb-key-status" placeholder="Paste a TMDB token or key">
+      </div>
+      <p id="api-feedback" class="help" role="status" hidden></p>
+      <footer class="api-footer"><span id="api-app-version" class="help"></span><button id="save-api-keys" class="primary" type="submit">Save API keys</button></footer>
+    </form>
+  </dialog>
+  <dialog id="round-confirmation" aria-labelledby="round-confirmation-title" aria-describedby="round-confirmation-copy">
+    <form method="dialog">
+      <h2 id="round-confirmation-title"></h2>
+      <p id="round-confirmation-copy"></p>
+      <div class="dialog-actions"><button value="cancel" autofocus>Cancel</button><button id="round-confirmation-submit" class="primary" value="confirm"></button></div>
+    </form>
+  </dialog>
+</body>
+</html>

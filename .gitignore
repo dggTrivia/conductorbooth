@@ -1,0 +1,12 @@
+.env
+.env.*
+!.env.example
+data/
+node_modules/
+*.log
+/dist/
+/runtime/
+/REVIEW.md
+/previews/
+/overlay-example.png
+/voting-preview.png
