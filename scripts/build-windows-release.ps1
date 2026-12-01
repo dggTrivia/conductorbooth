@@ -18,8 +18,8 @@ $appFiles = @(
     'demo.js', 'demo-bank.js', 'start.bat', 'launch.ps1', 'public/index.html',
     'public/overlay.html', 'public/style.css', 'public/host.js', 'public/overlay.js',
     'public/shared.js', 'docs/screenshots/download-windows.png', 'docs/screenshots/host.png',
-    'docs/screenshots/glass.png', 'docs/screenshots/ribbon.png', 'docs/screenshots/ribbon-rules.png',
-    'docs/screenshots/obs-voting.png', 'docs/screenshots/obs-winner.png', 'docs/screenshots/wheel.png'
+    'docs/screenshots/default-requests.png', 'docs/screenshots/default-runoff.png',
+    'docs/screenshots/default-winner.png', 'docs/screenshots/wheel.png'
 )
 
 try {
