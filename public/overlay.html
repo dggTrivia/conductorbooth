@@ -59,7 +59,11 @@
       <div><strong></strong><span></span></div><progress aria-label="Approvals toward opening the poll"></progress>
     </div>
     <div id="overlay-choice-card" class="choice-card" hidden></div>
-    <ul id="overlay-named-choices" class="overlay-named-choices" hidden></ul>
+    <section class="overlay-choice-list" hidden>
+      <header class="people-board-header" hidden><h2>Latest signups</h2><p><strong class="people-board-total"></strong> joined</p></header>
+      <p class="people-board-empty" hidden>Waiting for the first signup</p>
+      <ul id="overlay-named-choices" class="overlay-named-choices" aria-label="Named choices" hidden></ul>
+    </section>
     <div class="overlay-columns">
       <section class="overlay-column" aria-labelledby="approved-heading">
         <h2 id="approved-heading">Approved <span id="overlay-count"></span></h2>
@@ -91,21 +95,47 @@
       </div>
     </div>
     <div id="ribbon-choice-card" class="choice-card" hidden></div>
-    <ul id="ribbon-named-choices" class="overlay-named-choices" hidden></ul>
+    <section class="overlay-choice-list" hidden>
+      <header class="people-board-header" hidden><h2>Latest signups</h2><p><strong class="people-board-total"></strong> joined</p></header>
+      <p class="people-board-empty" hidden>Waiting for the first signup</p>
+      <ul id="ribbon-named-choices" class="overlay-named-choices" aria-label="Named choices" hidden></ul>
+    </section>
     <div class="ribbon-viewport"><div id="ribbon-track"></div></div>
   </aside>
-  <section id="blind-booking-overlay" class="blind-booking-overlay" aria-labelledby="blind-booking-title" hidden>
+  <section id="blind-booking-overlay" class="blind-booking-overlay blind-ticket" aria-labelledby="blind-booking-title" hidden>
+    <div class="blind-booking-summary">
     <h2 id="blind-booking-title">Blind Booking</h2>
+    <p class="blind-booking-guide">Titles stay hidden until voting ends.</p>
     <p id="blind-booking-counts"></p>
     <div id="blind-approval-progress" class="approval-progress" hidden>
       <div><strong></strong><span></span></div><progress aria-label="Approvals toward opening the poll"></progress>
     </div>
     <ul class="overlay-round-context" data-round-context="blind" hidden></ul>
+    </div>
+    <div class="blind-booking-instructions">
     <div id="blind-booking-command">
       <p id="blind-booking-command-label">Request a title in DGG chat</p>
       <div id="blind-request-commands" class="blind-request-commands"></div>
     </div>
     <p id="blind-booking-standby" class="help" hidden>Suggestions open after setup.</p>
+    <section id="blind-booking-rules" hidden><h2>Round rules</h2><dl class="round-rules-list"></dl></section>
+    </div>
+  </section>
+  <section id="marbles-overlay" class="marbles-overlay" aria-labelledby="marbles-overlay-title" hidden>
+    <header class="marbles-hero">
+      <div class="marbles-masthead">
+        <div class="overlay-brand"><svg class="booth-wordmark" viewBox="0 0 241 66" role="img" aria-label="Conductor’s Booth"><use href="#booth-wordmark"/></svg></div>
+        <h1 id="marbles-overlay-title">Marbles on Stream</h1>
+        <p id="marbles-overlay-stage"></p>
+      </div>
+      <p id="marbles-overlay-command" hidden><code>!play</code><span>Type in DGG chat to join the race</span></p>
+      <p class="marbles-tally"><strong id="marbles-overlay-count">0</strong><span id="marbles-count-label">Signed up</span></p>
+    </header>
+    <section id="marbles-overlay-lineup" aria-labelledby="marbles-recent-heading" hidden>
+      <h2 id="marbles-recent-heading">Latest racers</h2>
+      <p id="marbles-empty" hidden>Waiting for the first racer</p>
+      <ul id="marbles-recent"></ul>
+    </section>
   </section>
   <p id="overlay-wheel-standby" class="wheel-standby" hidden>Wheel on standby</p>
   <section id="overlay-wheel" class="weighted-wheel" aria-label="Weighted wheel" hidden></section>
@@ -114,10 +144,17 @@
       <div class="vote-heading">
         <div class="overlay-brand"><svg class="booth-wordmark" viewBox="0 0 241 66" role="img" aria-label="Conductor’s Booth"><use href="#booth-wordmark"/></svg></div>
         <p id="vote-phase"></p><h1 id="vote-title"></h1><a id="vote-link" target="_blank" rel="noopener" hidden></a>
+        <div id="runoff-update" class="runoff-update" aria-live="polite" hidden>
+          <p id="runoff-step"></p><p id="runoff-detail"></p>
+        </div>
         <ul class="overlay-round-context" data-round-context hidden></ul>
       </div>
       <div id="vote-clock-wrap" class="vote-clock-wrap"><span id="vote-clock-label">Voting closes in</span><strong id="vote-clock" class="vote-clock"></strong></div>
     </header>
+    <section id="blind-countdown" class="blind-countdown" aria-live="polite" hidden>
+      <h2 id="blind-countdown-title"></h2>
+      <ol id="blind-countdown-cards"></ol>
+    </section>
     <section id="vote-winner" class="vote-winner" aria-live="polite" hidden>
       <div id="vote-winner-posters" class="vote-winner-posters"></div>
       <div class="vote-winner-info"><h2 id="vote-winner-title"></h2><p id="vote-winner-note"></p></div>
@@ -128,6 +165,7 @@
       </section>
       <section id="vote-results" class="vote-results" aria-labelledby="vote-results-heading" hidden>
         <h2 id="vote-results-heading"></h2><ol id="vote-results-list" class="vote-results-list"></ol><p id="vote-results-note"></p>
+        <svg id="runoff-flow" aria-hidden="true"></svg>
       </section>
     </div>
     <p id="vote-status" class="vote-status" role="status"></p>

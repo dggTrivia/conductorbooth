@@ -108,9 +108,27 @@ export function blindOverlay({phase,requests,polls,winner,winners,wheel}) {
     tallies:summary.tallies?.map(tally => ({number:tally.number,eliminated:ids(tally.eliminated),
       options:tally.options.map(row => ({id:aliasId(row.id),votes:row.votes})).filter(row => row.id)})) ?? []});
   const lastEliminated = wheel && [...aliases.values()].find(booking => booking.id === wheel.lastEliminatedId);
+  const counted = polls.filter(poll => poll.results);
+  let blindReveal;
+  if (phase === 'complete' && winners?.length && counted.length) {
+    const seen = new Set(winners.map(movie => String(movie.id)));
+    const entries = [];
+    for (const poll of counted.toReversed()) {
+      const order = [...poll.results.options].sort((a,b) => (b.rankScore ?? b.votes) - (a.rankScore ?? a.votes));
+      for (const movie of order) {
+        const id = String(movie.id);
+        if (seen.has(id) || !aliases.has(id)) continue;
+        seen.add(id);
+        entries.push({title:movie.title,year:movie.year,poster:movie.poster,alias:aliasId(id)});
+      }
+    }
+    const last = counted.at(-1);
+    blindReveal = {entries:entries.reverse(),startedAt:wheel?.advanceAt ?? last.closedAt ?? last.endTime * 1000,byWheel:wheel?.winnerId != null};
+  }
   return {requests:[],choices:[],includeConductorsChoice:false,
     blindCounts:{submitted:requests.length,approved:requests.filter(row => row.status === 'approved').length},
     winner:phase === 'complete' ? winner : null,winners:phase === 'complete' ? winners : [],
+    ...(blindReveal ? {blindReveal} : {}),
     polls:polls.map(poll => ({id:poll.id,title:poll.title,endTime:poll.endTime,type:poll.type,closedAt:poll.closedAt,demoWheel:poll.demoWheel,headToHead:poll.headToHead,
       ids:ids(poll.ids),movies:poll.movies?.map(anonymous),...(poll.results ? {results:results(poll.results)} : {})})),
     wheel:wheel && {mode:wheel.mode,unit:wheel.unit,startedAt:wheel.startedAt,endAt:wheel.endAt,advanceAt:wheel.advanceAt,

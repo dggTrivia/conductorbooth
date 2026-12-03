@@ -15,11 +15,13 @@ $runtime = Join-Path $bundle 'runtime'
 $appFiles = @(
     '.env.example', 'README.md', 'package.json', 'server.js', 'private-store.js',
     'rules.js', 'session.js', 'integrations.js', 'blind-booking.js', 'public-movies.js',
-    'demo.js', 'demo-bank.js', 'start.bat', 'launch.ps1', 'public/index.html',
+    'demo.js', 'demo-bank.js', 'showcase.js', 'start.bat', 'launch.ps1', 'public/index.html',
     'public/overlay.html', 'public/style.css', 'public/host.js', 'public/overlay.js',
-    'public/shared.js', 'docs/screenshots/download-windows.png', 'docs/screenshots/host.png',
+    'public/shared.js', 'public/showcase.html', 'public/showcase.js', 'public/showcase.css',
+    'docs/screenshots/download-windows.png', 'docs/screenshots/host.png',
     'docs/screenshots/default-requests.png', 'docs/screenshots/default-runoff.png',
-    'docs/screenshots/default-winner.png', 'docs/screenshots/wheel.png'
+    'docs/screenshots/default-winner.png', 'docs/screenshots/wheel.png',
+    'docs/screenshots/marbles-glass.png', 'docs/screenshots/overlay-showcase.png', 'docs/screenshots/default-wheel-mode.png'
 )
 
 try {

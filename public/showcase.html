@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Overlay showcase · Conductor’s Booth</title>
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/showcase.css">
+  <script type="module" src="/showcase.js"></script>
+</head>
+<body class="showcase">
+  <header class="topbar">
+    <div class="showcase-header">
+      <a href="/">Conductor’s Booth</a>
+      <p>Sample data only. Nothing publishes to DinkDonk or DGG chat.</p>
+    </div>
+  </header>
+  <main class="showcase-main">
+    <h1>Overlay showcase</h1>
+    <nav id="showcase-modes" aria-label="Preview mode"></nav>
+    <div class="showcase-toolbar">
+      <div id="showcase-actions" aria-label="Preview controls"></div>
+      <div class="showcase-options">
+        <label>Overlay <select id="showcase-layout"></select></label>
+        <label id="showcase-marbles-option" hidden><input type="checkbox" id="showcase-static"> Static marbles</label>
+      </div>
+    </div>
+    <p id="showcase-status" role="status" hidden></p>
+    <div id="showcase-stage"><iframe title="Live overlay preview"></iframe></div>
+  </main>
+</body>
+</html>

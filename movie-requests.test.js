@@ -4,9 +4,38 @@ import {createBookings, blindOverlay} from './blind-booking.js';
 import {integrations} from './integrations.js';
 import {publicMovies} from './public-movies.js';
 import {createSession} from './session.js';
+import {showcaseSample} from './showcase.js';
 import {defaults, evaluate, finalists, parseFrame, parseQuery, rankMovies, summarizeResults, validateRules} from './rules.js';
-import {blindClueDefaults, runoffTally} from './public/shared.js';
-import {demoMovies} from './demo.js';
+import {blindClueDefaults, runoffReveal, runoffTally} from './public/shared.js';
+import {availableDemoEntries, demoMovies} from './demo.js';
+
+test('showcase uses bounded synthetic rounds and keeps Blind Booking anonymous until its reveal', () => {
+  const sample = query => showcaseSample(new URLSearchParams(query),100000);
+  const crowded = sample('mode=requests&stage=busy&count=250');
+  assert.equal(crowded.requests.length,200);
+  assert.ok(crowded.requests.some(request => request.movie.mediaType==='tv'));
+  assert.equal(crowded.rules.autoAt,null);
+  const wheel = sample('mode=blind&stage=wheel&start=99000');
+  assert.ok(wheel.wheel.entries.every(entry => entry.title.startsWith('Booking ')));
+  assert.equal(wheel.blindReveal,undefined);
+  const revealed = sample('mode=blind&stage=winner&start=99000');
+  assert.equal(revealed.blindReveal.entries.length,7);
+  assert.equal(revealed.blindReveal.startedAt,99000);
+  const signedUp = sample('mode=marbles&stage=signup&count=34');
+  assert.equal(signedUp.marbles.recent.length,20);
+  assert.equal(signedUp.marbles.count,34);
+  assert.equal(sample('mode=marbles&stage=started').marbles.started,true);
+  const finalSpin = sample('mode=wheel&stage=eliminate&step=2');
+  assert.equal(finalSpin.wheel.entries.length,2);
+  assert.equal(finalSpin.wheel.mode,'elimination');
+  const waiting = sample('mode=wheel&stage=elimination-ready&step=1');
+  assert.equal(waiting.wheel.entries.length,3);
+  assert.equal(waiting.wheel.startedAt,undefined);
+  assert.equal(waiting.wheel.lastEliminated,demoMovies[3].title);
+  const large = sample('mode=runoff&stage=large&start=99000');
+  assert.equal(large.winners[0].votes,195);
+  assert.equal(runoffReveal(large.polls.at(-1).results,4200,true).duration,6000);
+});
 
 test('named chat choices are unique and work as plain text in both poll rounds', async () => {
   let time = 100_000;
@@ -63,6 +92,8 @@ for (const wheelAfter of ['first','second']) {
     assert.deepEqual(session.state.wheel.entries.slice(0,2).map(entry => entry.votes),wheelAfter === 'first' ? [12,10] : [36,32]);
     assert.equal(session.state.wheel.unit,wheelAfter === 'first' ? 'votes' : 'points');
     await session.spinWheel();
+    const duration = session.state.wheel.endAt - session.state.wheel.startedAt;
+    assert.ok(duration >= 11500 && duration <= 16500);
     const chosen = session.state.wheel.winnerId;
     await assert.rejects(session.spinWheel(),/no wheel ready/);
     const restored = createSession({},JSON.parse(JSON.stringify(session.state)),()=>{},()=>time);
@@ -79,7 +110,7 @@ test('an elimination wheel drops one choice per spin, retains its mode through r
   let time = 100_000;
   let session = createSession({},null,()=>{},()=>time);
   await session.start({...defaults,ballotMode:'people',wheelAfter:'second',wheelMode:'elimination',runoffSize:3},true);
-  await session.addDemo();
+  await session.addDemo(30);
   await session.publish(true);
   time += 13_000;
   await session.tick();
@@ -90,6 +121,8 @@ test('an elimination wheel drops one choice per spin, retains its mode through r
     const entries = session.state.wheel.entries;
     assert.equal(entries.length,count);
     await session.spinWheel();
+    const duration = session.state.wheel.endAt - session.state.wheel.startedAt;
+    assert.ok(duration >= 9700 && duration <= 14700);
     const target = session.state.wheel.targetId;
     await assert.rejects(session.spinWheel(),/no wheel ready/);
     session = createSession({},JSON.parse(JSON.stringify(session.state)),()=>{},()=>time);
@@ -247,6 +280,10 @@ test('Blind Booking publishes only clue labels and keeps aliases through a ranke
   assert.ok(titles.includes(overlay.winner));
   assert.doesNotMatch(JSON.stringify(overlay.polls),/Hidden|private\.example/);
   assert.equal(overlay.winners[0].title,overlay.winner);
+  assert.equal(overlay.blindReveal.startedAt,time);
+  assert.equal(overlay.blindReveal.byWheel,true);
+  assert.equal(overlay.blindReveal.entries.length,titles.length-1);
+  assert.ok(overlay.blindReveal.entries.every(movie => movie.title !== overlay.winner));
 });
 
 test('the wheel demo uses a local first vote without changing saved wheel settings', async () => {
@@ -254,7 +291,7 @@ test('the wheel demo uses a local first vote without changing saved wheel settin
   const session = createSession({},null,()=>{},()=>time);
   await session.start({...defaults,ballotMode:'people'},true);
   await assert.rejects(session.publish(true),/at least two/);
-  await session.addDemo();
+  await session.addDemo(30);
   await session.publish(true);
   assert.equal(session.state.rules.wheelAfter,'off');
   assert.equal(session.state.polls[0].demoWheel,true);
@@ -266,13 +303,13 @@ test('the wheel demo uses a local first vote without changing saved wheel settin
 
 test('the five-movie demo action walks the 200-film bank in Blind Booking without repeats or publishing', async () => {
   const session = createSession({},null,()=>{});
-  await session.start({...defaults,mode:'auto',autoAt:2,blindBooking:true},true);
+  await session.start({...defaults,mode:'auto',blindBooking:true},true);
   for (let batch = 1; batch <= 40; batch++) {
-    await session.addDemo(true);
+    await session.addDemo(5);
     assert.equal(session.state.requests.length,batch * 5);
     assert.equal(session.state.phase,'collecting');
   }
-  await session.addDemo(true);
+  await session.addDemo(5);
   assert.equal(demoMovies.length,200);
   assert.equal(new Set(session.state.requests.map(row=>row.movie.id)).size,200);
   assert.deepEqual(session.state.polls,[]);
@@ -312,7 +349,7 @@ test('demo can apply configured poll settings, force a close runoff and rehearse
   await session.start({...defaults,pollSettings,pollShared:{resultState:'conductor',broadcast:false,randomize:false},
     ballotMode:'people',tiebreakMargin:.5},true);
   await session.addChoice('Viewer',true,session.state.startedAt,true);
-  await session.addDemo();
+  await session.addDemo(30);
   await session.configureDemo({timing:'configured',outcome:'close',sampleHistory:false});
   await session.publish();
   const first = session.state.polls[0];
@@ -404,7 +441,7 @@ test('TV-only rounds recheck staged titles and demo a full TV poll without crede
   await assert.rejects(session.addHostMovie('Movie',false),/TV shows only/);
   await session.prepareRound();
   await session.start({...defaults,mediaMode:'tv',mode:'auto'},true);
-  await session.addDemo(true);
+  await session.addDemo(5);
   assert.equal(session.state.requests.length,5);
   assert.ok(session.state.requests.every(row => row.movie.mediaType === 'tv'));
   await session.publish();
@@ -472,6 +509,49 @@ test('Conductors Choice publishes as text on the first ballot and only an outrig
       assert.deepEqual(posts[1],[{type:'movie',tmdbId:1},{type:'movie',tmdbId:2}]);
     }
   }
+});
+
+test('a blocked chat lookup does not delay closing suggestions or leak into a new round', async () => {
+  const began = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const api = {
+    lookup:async () => {
+      began.resolve();
+      await release.promise;
+      return demoMovies[0];
+    }
+  };
+  const rules = {...defaults,mode:'manual',months:0,maxShowings:null,autoAt:null};
+  const session = createSession(api,{phase:'collecting',rules,requests:[],polls:[]},()=>{});
+  const lookup = session.suggest({user:'viewer',query:'The Thing',requestedMedia:'movie'});
+  await began.promise;
+  await session.closeSuggestions();
+  assert.equal(session.state.phase,'reviewing');
+  assert.equal(session.state.requests[0].status,'looking');
+  await session.prepareRound();
+  release.resolve();
+  await lookup;
+  assert.equal(session.state.phase,'idle');
+  assert.deepEqual(session.state.requests,[]);
+});
+
+test('parallel requests recheck the auto-approval limit at commit time', async () => {
+  const started = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  let looking = 0;
+  const api = {lookup:async title => {
+    if (++looking === 2) started.resolve();
+    await release.promise;
+    return demoMovies.find(movie => movie.title === title);
+  }};
+  const rules = {...defaults,mode:'auto',perPerson:1,months:0,maxShowings:null,autoAt:null};
+  const session = createSession(api,{phase:'collecting',rules,requests:[],polls:[]},()=>{});
+  const requests = ['The Thing','Alien'].map(query => session.suggest({user:'viewer',query,requestedMedia:'movie'}));
+  await started.promise;
+  release.resolve();
+  await Promise.all(requests);
+  assert.equal(session.state.requests.filter(item => item.status === 'approved').length,1);
+  assert.match(session.state.requests.find(item => item.status === 'rejected').reason,/Already 1 approved/);
 });
 
 test('manual review allows two extra requests beyond the approval limit and frees space on rejection', async () => {
@@ -788,7 +868,7 @@ test('legacy first-poll caps are discarded and auto-publish uses the approval th
   assert.equal(Object.hasOwn(session.state.rules,'firstPollMax'),false);
   assert.equal(session.state.rules.autoAt,20);
   await session.start(rules,true);
-  await session.addDemo();
+  await session.addDemo(30);
   assert.equal(session.state.requests.filter(row => row.status === 'approved').length,20);
   assert.equal(session.state.phase,'first');
   assert.equal(session.state.polls[0].ids.length,20);
@@ -801,8 +881,8 @@ test('demo applies the release range and rehearses three rounds without integrat
   await assert.rejects(session.start({...defaults,yearFrom:1990,yearTo:1989},true), /earliest release year/);
   await session.start({...defaults,mode:'auto',yearFrom:1980,yearTo:1989},true);
   await session.suggest({user:'real viewer',query:'Alien'});
-  await session.addDemo();
-  await session.addDemo();
+  await session.addDemo(25);
+  await session.addDemo(5);
   assert.equal(session.state.requests.length,30);
   const approved = session.state.requests.filter(row=>row.status==='approved');
   assert.equal(approved.length,8);
@@ -1030,7 +1110,7 @@ for (const wheelAfter of ['off','second']) {
     const pollSettings = defaults.pollSettings.map((poll,index) => index === 2 ? {...poll,type:'point_assignment',duration:3,maxPoints:8} : poll);
     await session.start({...defaults,ballotMode:'people',autoTiebreak:false,wheelAfter,pollSettings},true);
     await session.configureDemo({timing:'configured',outcome:'leader',sampleHistory:false});
-    await session.addDemo();
+    await session.addDemo(30);
     await session.publish();
     for (const phase of ['runoff',wheelAfter === 'second' ? 'wheel' : 'complete']) {
       await session.closeDemoVote();
@@ -1199,13 +1279,38 @@ test('displayed runoff tallies remain real votes, with elimination order and mov
   assert.equal(first.voteScale,last.voteScale);
 });
 
+test('the overlay reveals runoff counts in order, keeps eliminated bookings in place, and then stops', () => {
+  const a = {id:'A',title:'Booking A'};
+  const b = {id:'B',title:'Booking B'};
+  const c = {id:'C',title:'Booking C'};
+  const summary = {unit:'votes',leaders:['B'],options:[b,a,c],tallies:[
+    {number:1,options:[{id:'A',votes:8},{id:'B',votes:7},{id:'C',votes:4}],eliminated:['C']},
+    {number:2,options:[{id:'A',votes:8},{id:'B',votes:10}],eliminated:[]}
+  ]};
+  const first = runoffReveal(summary,0);
+  const elimination = runoffReveal(summary,3200);
+  const final = runoffReveal(summary,6400);
+  for (const frame of [first,elimination,final]) assert.deepEqual(frame.options.map(movie => movie.id),['A','B','C']);
+  assert.deepEqual(first.options.map(movie => movie.votes),[8,7,4]);
+  assert.equal(elimination.detail,'Booking C is out');
+  assert.deepEqual(final.options.map(movie => [movie.votes,movie.transfer]),[[8,0],[10,3],[4,0]]);
+  assert.equal(final.options[2].eliminatedRound,1);
+  assert.equal(final.options[2].draining,true);
+  assert.equal(final.options[2].barVotes,0);
+  assert.equal(final.options[2].fromVotes,4);
+  assert.equal(final.duration,2375);
+  assert.equal(final.voteScale,19);
+  assert.equal(final.leaders,undefined);
+  assert.equal(runoffReveal(summary,9600),null);
+});
+
 test('every demo poll retains its ballot, results and winner through restart', async () => {
   let now=Date.parse('2026-11-12T12:00:00Z');
   const api={create:async()=>{throw Error('Demo must not publish externally')}};
   let saved;
   let session=createSession(api,null,next=>saved=structuredClone(next),()=>now);
   await session.start({...defaults,mode:'auto',autoAt:6},true);
-  await session.addDemo();
+  await session.addDemo(30);
   assert.equal(session.state.polls[0].movies.length,6);
   assert.equal(session.state.polls[0].results,undefined);
   for(let index=0;index<3;index++){
@@ -1256,4 +1361,126 @@ test('zero-vote completion retains the empty result without inventing a winner',
   assert.deepEqual(session.state.winners,[]);
   assert.equal(session.state.polls[0].results.voters,0);
   assert.ok(session.state.polls[0].results.options.every(movie=>movie.votes===0));
+});
+
+test('Marbles title requests apply eligibility and stay open past the poll auto-publish threshold', async () => {
+  const titles = new Map([['Alpha',{id:1,title:'Alpha',year:1989,runtime:99,genres:[]}],
+    ['Beta',{id:2,title:'Beta, the Sequel',year:1990,runtime:89,genres:[]}],
+    ['Long',{id:3,title:'Long',year:1990,runtime:199,genres:[]}]]);
+  const api = {
+    checkRaceTitles: (mode,history) => assert.deepEqual([mode,history],['movie',false]),
+    lookup: query => structuredClone(titles.get(query)),
+    create: () => assert.fail('Marbles should never publish to DinkDonk')
+  };
+  const session = createSession(api,null,()=>{});
+  await session.start({...defaults,marblesMode:'titles',mode:'auto',autoAt:2,runtime:100});
+  for (const query of titles.keys()) await session.suggest({user:query,query});
+  assert.equal(session.state.phase,'collecting');
+  assert.deepEqual(session.state.requests.map(row => row.status),['approved','approved','rejected']);
+  await assert.rejects(session.publish(),/Marbles/);
+  await session.prepareMarbles();
+  assert.deepEqual(session.state.race.entries.map(entry => entry.raceName),['Alpha','Beta， the Sequel']);
+  assert.equal(session.state.phase,'marbles');
+  await session.reopenMarbles();
+  assert.equal(session.state.race,null);
+  await session.prepareMarbles();
+  assert.equal(session.state.race.entries[1].title,'Beta, the Sequel');
+  assert.equal(session.state.polls.length,0);
+});
+
+for (const marblesMode of ['play','choices']) {
+  test('Marbles ' + marblesMode + ' accepts !play once per viewer and persists more than 50 racers', async () => {
+    const now = () => 1234567;
+    const session = createSession({},null,()=>{},now);
+    await session.start({...defaults,marblesMode,autoAt:2});
+    const signup = parseFrame('MSG {"nick":"Alice","data":" !PLAY "}');
+    assert.equal(signup.play,true);
+    await session.addChoice(signup.user,true,now(),false,signup.play);
+    await session.addChoice('ALICE',true,now(),false,true);
+    await session.addChoice('Old',true,now() - 1,false,true);
+    for (let i = 1; i <= 55; i++) await session.addChoice('Racer' + i,true,now(),false,true);
+    assert.equal(session.state.choiceIds.length,56);
+    await session.prepareMarbles();
+    await session.addChoice('Late',true,now(),false,true);
+    const restored = createSession({},session.state,()=>{},now);
+    assert.deepEqual(restored.state.race.entries.slice(0,2).map(entry => entry.raceName),['Alice','Racer1']);
+    assert.equal(restored.state.race.entries.length,56);
+    await restored.prepareRound();
+    assert.equal(restored.state.race,null);
+    assert.equal(restored.state.rules.marblesMode,'play');
+  });
+}
+
+test('saved People’s Choice races migrate to !play without losing entrants', async () => {
+  const saved = {phase:'collecting',rules:{...defaults,marblesMode:'choices'},
+    nextRules:{...defaults,marblesMode:'choices'},requests:[],polls:[],choiceIds:['choice:Alice'],startedAt:1000};
+  const session = createSession({},saved,()=>{});
+  assert.equal(session.state.rules.marblesMode,'play');
+  assert.equal(session.state.nextRules.marblesMode,'play');
+  await session.addChoice('Bob',true,1000,false,false);
+  assert.deepEqual(session.state.choiceIds,['choice:Alice']);
+  await session.addChoice('Bob',true,1000,false,true);
+  assert.deepEqual(session.state.choiceIds,['choice:Alice','choice:Bob']);
+});
+
+test('title ballots allow host-added viewer choices and ignore !rqchoice signups', async () => {
+  const session = createSession({},null,()=>{},()=>1000);
+  await session.start({...defaults,ballotMode:'movies'},true);
+  const signup = parseFrame('MSG {"nick":"Alice","data":"!rqchoice"}');
+  await session.addChoice(signup.user,true,session.state.startedAt,true);
+  assert.deepEqual(session.state.choiceIds,[]);
+  await session.addChoice('Alex');
+  assert.deepEqual(session.state.choiceIds,['choice:Alex']);
+});
+
+test('every demo bank offers 200 distinct entries and supports batches of one and five', async () => {
+  for (const settings of [{mediaMode:'movie'},{mediaMode:'tv'},{mediaMode:'mixed'},
+    {ballotMode:'people'},{marblesMode:'play'},{marblesMode:'titles'}]) {
+    const session = createSession({},null,()=>{});
+    await session.start({...defaults,...settings},true);
+    const nameMode = settings.ballotMode === 'people' || settings.marblesMode === 'play';
+    const count = () => nameMode ? session.state.choiceIds.length : session.state.requests.length;
+    assert.equal(availableDemoEntries(session.state).length,200);
+    await session.addDemo(1);
+    assert.equal(count(),1);
+    await session.addDemo(5);
+    assert.equal(count(),6);
+    while (availableDemoEntries(session.state).length) await session.addDemo(5);
+    await session.addDemo(1);
+    assert.equal(count(),200);
+    assert.equal(session.state.polls.length,0);
+    const ids = nameMode ? session.state.choiceIds : session.state.requests.map(row => row.movie.id);
+    assert.equal(new Set(ids).size,200);
+  }
+});
+
+test('a demo batch stops accepting requests when it hits the configured auto-publish threshold', async () => {
+  const session = createSession({},null,()=>{});
+  await session.start({...defaults,mode:'auto',autoAt:3},true);
+  await session.addDemo(5);
+  assert.equal(session.state.phase,'first');
+  assert.equal(session.state.requests.length,3);
+  assert.equal(session.state.polls[0].ids.length,3);
+});
+
+test('marking a Marbles game started survives restart and clears when editing or resetting', async () => {
+  const session = createSession({},null,()=>{});
+  await session.start({...defaults,marblesMode:'play'},true);
+  await assert.rejects(session.markMarblesStarted(),/Prepare a Marbles lineup/);
+  await session.addDemo(5);
+  await session.prepareMarbles();
+  await session.markMarblesStarted();
+  const restored = createSession({},structuredClone(session.state),()=>{});
+  assert.equal(restored.state.race.started,true);
+  assert.equal(restored.state.race.entries.length,5);
+  await restored.reopenMarbles();
+  assert.equal(restored.state.race,null);
+  assert.equal(restored.state.phase,'reviewing');
+  await restored.reopenSuggestions();
+  await restored.prepareMarbles();
+  assert.notEqual(restored.state.race.started,true);
+  await restored.markMarblesStarted();
+  await restored.prepareRound();
+  assert.equal(restored.state.race,null);
+  assert.equal(restored.state.phase,'idle');
 });

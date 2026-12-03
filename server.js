@@ -1,13 +1,18 @@
 import {createServer} from 'node:http';
+import {randomUUID} from 'node:crypto';
 import {readFileSync} from 'node:fs';
+import {realpath, stat} from 'node:fs/promises';
+import {spawn} from 'node:child_process';
+import {win32} from 'node:path';
 import manifest from './package.json' with {type:'json'};
 import {openPrivateStore} from './private-store.js';
 import {integrations} from './integrations.js';
 import {genres, parseFrame, pollDefaults, sharedPollSettings} from './rules.js';
 import {createSession} from './session.js';
-import {demoBank, demoDefaults, starterDemoCount} from './demo.js';
-import {namedChoice, serverRevision} from './public/shared.js';
+import {availableDemoEntries, demoDefaults} from './demo.js';
+import {isMarbles, namedChoice, serverRevision, usesNames} from './public/shared.js';
 import {blindOverlay} from './blind-booking.js';
+import {showcaseSample} from './showcase.js';
 
 const host = '127.0.0.1';
 const port = Number(process.env.PORT ?? 18831);
@@ -16,6 +21,39 @@ const origin = `http://${host}:${port}`;
 const {read,save} = openPrivateStore(new URL('./',import.meta.url));
 
 let keys = read('keys.json', {});
+let preferences = read('preferences.json', {});
+const canLaunchMarblesExe = process.platform === 'win32';
+const marblesExecutables = new Set(['marblesonstream.exe','marblesonstream-win64-shipping.exe']);
+
+async function validateMarblesExe(value) {
+  if (!canLaunchMarblesExe) throw new Error('A custom Marbles executable requires Windows.');
+  if (typeof value !== 'string' || value.length > 1024) throw new Error('Enter the full path to MarblesOnStream.exe.');
+  const path = value.trim().replace(/^"(.*)"$/,'$1');
+  const valid = candidate => /^[a-z]:[\\/]/i.test(candidate) &&
+    !/[:<>|"*?\x00-\x1f]/.test(candidate.slice(2)) && marblesExecutables.has(win32.basename(candidate).toLowerCase());
+  if (!valid(path)) throw new Error('Paste the full local path to MarblesOnStream.exe, including the drive letter.');
+  let resolved;
+  try {
+    resolved = await realpath(path);
+    if (!(await stat(resolved)).isFile()) throw new Error();
+  } catch {
+    throw new Error('MarblesOnStream.exe could not be found. Check the path or choose Steam.');
+  }
+  if (!valid(resolved)) throw new Error('Choose the game executable on a local drive.');
+  return resolved;
+}
+
+async function launchMarblesExe(path) {
+  const executable = await validateMarblesExe(path);
+  await new Promise((resolve,reject) => {
+    const child = spawn(executable,[],{cwd:win32.dirname(executable),detached:true,stdio:'ignore',shell:false});
+    child.once('error',() => reject(new Error('Windows could not open Marbles. Check the saved path or choose Steam.')));
+    child.once('spawn',() => {
+      child.unref();
+      resolve();
+    });
+  });
+}
 const credentials = () => ({dink:keys.dink || process.env.DINKDONK_API_KEY, tmdb:keys.tmdb || process.env.TMDB_TOKEN});
 const api = integrations(credentials);
 const session = createSession(api, read('session.json', null), data => save('session.json', data));
@@ -25,6 +63,8 @@ let queued = 0;
 const seen = new Map();
 const assets = {
   '/':['index.html','text/html'], '/overlay':['overlay.html','text/html'],
+  '/showcase':['showcase.html','text/html'], '/showcase/overlay':['overlay.html','text/html'],
+  '/showcase.js':['showcase.js','text/javascript'], '/showcase.css':['showcase.css','text/css'],
   '/style.css':['style.css','text/css'], '/host.js':['host.js','text/javascript'],
   '/overlay.js':['overlay.js','text/javascript'], '/shared.js':['shared.js','text/javascript']
 };
@@ -50,7 +90,7 @@ function connectChat() {
     // Treat only a replay of the same command as a duplicate. An ID alone
     // must not suppress a different request from the same viewer.
     const key = message.timestamp == null && message.id == null ? null :
-      JSON.stringify([message.id,message.user,message.timestamp,message.query,message.choice,message.requestedMedia]);
+      JSON.stringify([message.id,message.user,message.timestamp,message.query,message.choice,message.play,message.requestedMedia]);
     if (key && seen.has(key)) return;
     if (queued >= 64) {
       chat = 'busy';
@@ -61,7 +101,7 @@ function connectChat() {
       if (seen.size > 1024) seen.delete(seen.keys().next().value);
     }
     queued++;
-    Promise.resolve(message.choice ? session.addChoice(message.user,true,session.state.startedAt) : session.suggest(message))
+    Promise.resolve(message.choice || message.play ? session.addChoice(message.user,true,session.state.startedAt,false,!!message.play,message.timestamp) : session.suggest(message))
       .catch(error => console.error(error.message)).finally(() => {
       queued--;
       if (chat === 'busy' && queued < 64) chat = 'connected';
@@ -84,48 +124,83 @@ async function body(request) {
   return JSON.parse(raw || '{}');
 }
 
+const stateEpoch = randomUUID();
+const stateResponses = new Map();
+let stateRevision = 0;
+
+function sendState(request,response,overlay) {
+  let cached = stateResponses.get(overlay);
+  const state = session.state;
+  if (!cached || cached.state !== state || (!overlay && (cached.chat !== chat || cached.keys !== keys || cached.preferences !== preferences))) {
+    cached = {state,chat,keys,preferences,etag:'"' + stateEpoch + '-' + ++stateRevision + '"',body:JSON.stringify(view(overlay))};
+    stateResponses.set(overlay,cached);
+  }
+  const headers = {'Cache-Control':'private, no-cache','ETag':cached.etag};
+  const tags = request.headers['if-none-match']?.split(/\s*,\s*/) ?? [];
+  if (tags.includes(cached.etag)) {
+    response.writeHead(304,headers);
+    return response.end();
+  }
+  response.writeHead(200,{...headers,'Content-Type':'application/json; charset=utf-8'});
+  response.end(cached.body);
+}
+
 function view(overlay = false) {
   const {phase, demo = false, requests, polls, winner, winners = [], rules, error, uncertain} = session.state;
   const choices = (session.state.choiceIds ?? []).map(namedChoice);
   const wheel = session.state.wheel ?? null;
+  const race = session.state.race ?? null;
+  const names = (session.state.choiceIds ?? []).slice(-20).map(id => id.slice(7));
+  const marbles = isMarbles(rules) ? {count:choices.length,recent:names,racers:race?.entries.length ?? null,started:race?.started === true} : null;
   const roundRules = {...rules,pollShared:sharedPollSettings(rules),pollSettings:rules.pollSettings ?? pollDefaults};
   if (overlay) {
-    if (rules.blindBooking || polls[0]?.blindOptions) {
-      return {phase,demo,tvRequestCommand:true,rules:{blindBooking:true,mediaMode:rules.mediaMode,wheelAfter:rules.wheelAfter,autoAt:rules.autoAt},
+    if (!marbles && (rules.blindBooking || polls[0]?.blindOptions)) {
+      const {mediaMode,wheelAfter,autoAt,perPerson,yearFrom,yearTo,genres,excludedGenres,runtime,months,from,to,zone,lowVotes,maxShowings} = rules;
+      return {phase,demo,tvRequestCommand:true,rules:{blindBooking:true,mediaMode,wheelAfter,autoAt,perPerson,
+        yearFrom,yearTo,genres,excludedGenres,runtime,months,from,to,zone,lowVotes,maxShowings},
         ...blindOverlay({phase,requests,polls,winner,winners,wheel})};
     }
-    return {phase,demo,tvRequestCommand:true,polls,winner,winners,choices,wheel,rules:roundRules,includeConductorsChoice:!!session.state.includeConductorsChoice,requests:(rules.ballotMode === 'people' ? [] : requests).filter(row =>
+    return {phase,demo,tvRequestCommand:true,polls,winner:marbles ? null : winner,winners:marbles ? [] : winners,choices:marbles ? [] : choices,wheel,marbles,rules:roundRules,includeConductorsChoice:!!session.state.includeConductorsChoice,requests:(usesNames(rules) ? [] : requests).filter(row =>
       ['approved','pending','rejected','looking'].includes(row.status)).map(({id,status,movie,query,user,reason,hostAdded,hostOverride}) => ({
         id,status,movie,query,user:hostAdded || hostOverride ? 'Bot' : user,reason
       }))};
   }
   const ready = credentials();
-  const samples = demo ? demoBank(rules.mediaMode) : [];
   return {serverRevision,appVersion:manifest.version,phase,demo,demoControls:demo ? session.state.demoOptions ?? demoDefaults : null,
-    tvRequestCommand:true,choices,wheel,includeConductorsChoice:!!session.state.includeConductorsChoice,
-    demoRemaining:samples.filter(movie => !requests.some(row => row.movie?.id === movie.id)).length,
-    demoStarterRemaining:samples.slice(0,starterDemoCount).filter(movie => !requests.some(row => row.movie?.id === movie.id)).length,
+    tvRequestCommand:true,choices,wheel,race,includeConductorsChoice:!!session.state.includeConductorsChoice,
+    demoRemaining:demo ? availableDemoEntries(session.state).length : 0,
     requests, polls, winner,winners, rules:roundRules, nextRules:session.state.nextRules ?? null, genres, error, uncertain, chat,
+    marblesLauncher:{custom:canLaunchMarblesExe,exe:preferences.marblesExe ?? ''},
     keys:{dink:!!ready.dink,tmdb:!!ready.tmdb}};
 }
 
 const server = createServer(async (request, response) => {
   response.setHeader('X-Content-Type-Options', 'nosniff');
   response.setHeader('Referrer-Policy','no-referrer');
-  response.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' https://image.tmdb.org; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+  const path = request.url?.split('?')[0];
+  const ancestors = path === '/showcase/overlay' ? "'self'" : "'none'";
+  response.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' https://image.tmdb.org; frame-ancestors "+ancestors+"; base-uri 'none'; form-action 'self'");
   if (![host + ':' + port, 'localhost:' + port].includes(request.headers.host)) {
     return json(response, 403, {error:'Use the local address.'});
   }
-  const path = request.url?.split('?')[0];
   try {
     if (request.method === 'GET' && Object.hasOwn(assets,path)) {
       const [file, type] = assets[path];
       response.writeHead(200, {'Content-Type':type + '; charset=utf-8','Cache-Control':'no-store'});
       return response.end(readFileSync(new URL('./public/' + file, import.meta.url)));
     }
-    if (request.method === 'GET' && path === '/api/state') return json(response, 200, view());
+    if (request.method === 'GET' && path === '/api/marbles.csv') {
+      const race = session.state.race;
+      if (!race) return json(response,404,{error:'Prepare a Marbles lineup first.'});
+      response.writeHead(200,{'Content-Type':'text/csv; charset=utf-8','Content-Disposition':'attachment; filename="marbles-entrants.csv"','Cache-Control':'no-store'});
+      return response.end(race.entries.map(entry => entry.raceName).join('\r\n') + '\r\n');
+    }
+    if (request.method === 'GET' && path === '/api/state') return sendState(request,response,false);
     if (request.method === 'GET' && path === '/api/health') return json(response, 200, {app:'movie-requests',serverRevision});
-    if (request.method === 'GET' && path === '/api/overlay') return json(response, 200, view(true));
+    if (request.method === 'GET' && path === '/api/overlay') return sendState(request,response,true);
+    if (request.method === 'GET' && path === '/api/showcase') {
+      return json(response,200,showcaseSample(new URL(request.url,origin).searchParams));
+    }
     if (request.method !== 'POST' || path !== '/api/action') return json(response, 404, {error:'Not found.'});
     if (![origin, `http://localhost:${port}`].includes(request.headers.origin)) {
       return json(response, 403, {error:'Open the host page locally.'});
@@ -148,7 +223,7 @@ const server = createServer(async (request, response) => {
       case 'start': await session.start(input.rules); break;
       case 'start-demo': await session.start(input.rules,true); break;
       case 'add-demo': await session.addDemo(); break;
-      case 'add-demo-five': await session.addDemo(true); break;
+      case 'add-demo-five': await session.addDemo(5); break;
       case 'configure-demo': await session.configureDemo(input); break;
       case 'close-demo-vote': await session.closeDemoVote(); await session.tick(); break;
       case 'demo-chat': {
@@ -157,8 +232,8 @@ const server = createServer(async (request, response) => {
         const data = String(input.command ?? '').trim();
         if (!/^[a-z0-9_][a-z0-9_-]{0,31}$/i.test(nick)) throw new Error('Enter a valid sample chat username.');
         const message = parseFrame('MSG ' + JSON.stringify({nick,data}));
-        if (!message) throw new Error('Enter !rqmovie or !rqshow with a title, or type !rqchoice by itself.');
-        if (message.choice) await session.addChoice(nick,true,session.state.startedAt,true);
+        if (!message) throw new Error('Enter !rqmovie or !rqshow with a title, or type !rqchoice or !play by itself.');
+        if (message.choice || message.play) await session.addChoice(nick,true,session.state.startedAt,true,!!message.play);
         else await session.suggest(message,true);
         break;
       }
@@ -177,6 +252,22 @@ const server = createServer(async (request, response) => {
       case 'save-setup': await session.saveSetup(input.phase,input.rules); break;
       case 'restore-defaults': await session.restoreDefaults(); break;
       case 'decide': await session.decide(input.id,input.decision); break;
+      case 'prepare-marbles': await session.prepareMarbles(); break;
+      case 'marbles-started': await session.markMarblesStarted(); break;
+      case 'reopen-marbles': await session.reopenMarbles(); break;
+      case 'save-marbles-launcher': {
+        const marblesExe = input.path === '' ? '' : await validateMarblesExe(input.path);
+        const next = {...preferences,marblesExe};
+        save('preferences.json',next);
+        preferences = next;
+        break;
+      }
+      case 'launch-marbles': {
+        if (!session.state.race) throw new Error('Prepare a Marbles lineup first.');
+        if (!preferences.marblesExe) throw new Error('Save the Marbles executable path first, or launch it through Steam.');
+        await launchMarblesExe(preferences.marblesExe);
+        break;
+      }
       case 'publish': await session.publish(); break;
       case 'publish-head-to-head': await session.publishHeadToHead(); break;
       case 'publish-wheel-demo': await session.publish(true); break;
@@ -196,7 +287,8 @@ server.on('error', error => {
 });
 server.listen(port, host, () => {
   console.log(`Host: ${origin}/\nOBS:  ${origin}/overlay`);
-  connectChat();
+  if (process.env.CONDUCTORS_BOOTH_OFFLINE === '1') chat = 'offline';
+  else connectChat();
   let checking = false;
   setInterval(async () => {
     if (checking) return;

@@ -14,6 +14,7 @@
       <div class="identity"><svg class="booth-wordmark" viewBox="0 0 241 66" role="img" aria-label="Conductor’s Booth"><use href="#booth-wordmark"/></svg></div>
       <div class="top-tools">
         <span id="chat" class="connection">Connecting to DGG</span>
+        <a class="showcase-link" href="/showcase" target="_blank" rel="noopener">Overlay showcase</a>
         <button id="open-api-settings" type="button" aria-haspopup="dialog">
           <span>API connections</span><span id="key-warning" hidden>DinkDonk key needed</span>
         </button>
@@ -21,6 +22,7 @@
           <summary>OBS overlays</summary>
           <div class="overlay-menu-panel">
             <label class="poll-check"><input id="overlay-standby" type="checkbox" checked> Show standby screen between rounds</label>
+            <label class="poll-check"><input id="overlay-static-marbles" type="checkbox"> Turn off falling marbles</label>
             <div><a href="/overlay" target="_blank" rel="noopener">Default<small class="overlay-size">Width × height: 640 × 1080 px</small></a><button type="button" data-copy="/overlay" aria-label="Copy Default overlay URL">Copy URL</button></div>
             <div><a href="/overlay?style=glass" target="_blank" rel="noopener">Glass<small class="overlay-size">Width × height: 640 × 1080 px</small></a><button type="button" data-copy="/overlay?style=glass" aria-label="Copy Glass overlay URL">Copy URL</button></div>
             <div><a href="/overlay?style=wide_glass" target="_blank" rel="noopener">Wide Glass<small class="overlay-size">Width × height: 1280 × 1080 px</small></a><button type="button" data-copy="/overlay?style=wide_glass" aria-label="Copy Wide Glass overlay URL">Copy URL</button></div>
@@ -33,6 +35,18 @@
               <label class="poll-check"><input id="overlay-wheel-standby" type="checkbox"> Show standby when the wheel is idle</label>
             </section>
             <p class="help overlay-size-help">Use these dimensions in the OBS Browser Source properties. The ribbons sit at the bottom of a transparent full-size canvas.</p>
+            <details class="overlay-url-guide">
+              <summary>Overlay URL flags</summary>
+              <dl>
+                <dt><code>style=…</code></dt><dd>Selects a layout. Copy a URL above to get its style value.</dd>
+                <dt><code>always_on</code></dt><dd>Shows standby between rounds. On the full wheel source, it shows wheel standby.</dd>
+                <dt><code>static_marbles</code></dt><dd>Keeps the decorative marble border and stops falling marbles on request overlays.</dd>
+                <dt><code>ribbon_rules</code></dt><dd>Adds the round rules to the ribbon.</dd>
+                <dt><code>wheel=inline</code></dt><dd>Shows the full wheel finale on a poll overlay.</dd>
+              </dl>
+              <p class="help">Start with <code>?</code> and join additional flags with <code>&amp;</code>.</p>
+              <code class="overlay-url-example">/overlay?style=glass&amp;always_on&amp;static_marbles</code>
+            </details>
             <p id="copy-status" class="help" role="status" hidden></p>
           </div>
         </details>
@@ -48,7 +62,7 @@
       <ol class="settings-flow" data-round-flow aria-label="Current round flow"></ol>
     </details>
     <section class="heading">
-      <div><h1 id="host-title">Movie requests</h1><p>Collect suggestions from Destiny.gg and run the vote on DinkDonk.</p></div>
+      <div><h1 id="host-title">Movie requests</h1><p id="host-intro">Collect suggestions from Destiny.gg and run the vote on DinkDonk.</p></div>
       <div class="heading-actions">
         <div class="round-state" id="phase">Loading</div>
         <button id="connect-dink" type="button" class="primary" hidden>Add DinkDonk key</button>
@@ -63,6 +77,39 @@
     <p class="update-notice" id="server-update" role="status" hidden>Restart Movie Requests to finish applying the latest update. Your saved round will be kept.</p>
     <p id="workflow-status" class="workflow-status" role="status"></p>
     <p id="setup-publish-plan" class="help setup-publish-plan" hidden></p>
+    <section id="marbles-handoff" class="marbles-handoff" aria-labelledby="marbles-handoff-title" hidden>
+      <div class="marbles-handoff-header">
+        <h2 id="marbles-handoff-title">Marbles lineup ready</h2>
+        <p id="marbles-lineup-count"></p>
+      </div>
+      <div class="marbles-actions">
+        <button id="copy-racers" type="button" class="primary">Copy entrants</button>
+        <a id="open-steam-marbles" class="marbles-launch-link" href="steam://rungameid/1170970">Open Marbles via Steam</a>
+        <button id="open-custom-marbles" type="button" hidden>Open Marbles</button>
+        <a class="marbles-link" href="/api/marbles.csv" download>Download CSV</a>
+      </div>
+      <p id="marbles-copy-status" class="help" role="status" hidden></p>
+      <ol id="marbles-instructions">
+        <li>In Marbles, open <strong>Race → gear beside Random → Simulation Settings</strong>. Turn on <strong>Use Custom Names</strong> and open <strong>Add Names</strong>.</li>
+        <li>Clear the previous lineup. Click <strong>Paste</strong> after copying entrants, or use <strong>Import CSV</strong> with the download. Check the name count and click <strong>Finish</strong>.</li>
+        <li>Choose a track in <strong>Simulation</strong> and set the bot count to match the lineup.</li>
+      </ol>
+      <div class="marbles-handoff-footer">
+        <button id="marbles-started" type="button">Marbles game started</button>
+        <button id="edit-racers" type="button">Edit lineup</button>
+        <details id="marbles-launch-settings" hidden>
+          <summary>Launch settings <span id="marbles-launch-mode">Steam</span></summary>
+          <form id="marbles-launch-form">
+            <p class="help" id="marbles-path-help">Steam finds the game in any Steam library. To use an executable directly, use <strong>Manage → Browse local files</strong> in Steam, then <strong>Copy as path</strong> on <strong>MarblesOnStream.exe</strong>.</p>
+            <label>Game executable <input name="path" autocomplete="off" spellcheck="false" maxlength="1024" placeholder="Paste the full path to MarblesOnStream.exe" aria-describedby="marbles-path-help" required></label>
+            <div class="marbles-actions">
+              <button type="submit">Save path</button>
+              <button id="reset-marbles-launcher" type="button" hidden>Use Steam</button>
+            </div>
+          </form>
+        </details>
+      </div>
+    </section>
     <section id="vote-focus" class="vote-focus" aria-labelledby="vote-focus-title" hidden></section>
     <div id="head-to-head-controls" class="head-to-head-controls" hidden>
       <button id="publish-head-to-head" type="button" aria-describedby="head-to-head-matchup">Run a 1v1 vote</button>
@@ -93,11 +140,15 @@
           <h2 id="queue-title">Request queue</h2>
           <div class="queue-head-actions">
             <span class="shortlist-count" id="shortlist-count">0 approved</span>
-            <button id="add-demo-five" type="button" hidden>Add 5 demo titles</button>
+            <div id="demo-bank-actions" class="demo-bank-actions" role="group" aria-label="Demo bank" hidden>
+              <span id="demo-bank-count" class="help"></span>
+              <button id="add-demo" type="button">+1</button>
+              <button id="add-demo-five" type="button">+5</button>
+            </div>
           </div>
         </div>
         <div id="publish-panel" class="publish-panel" hidden>
-          <div><h3>First poll</h3><p id="publish-target" class="help"></p><p id="publish-readiness" class="help"></p></div>
+          <div><h3 id="publish-heading">First poll</h3><p id="publish-target" class="help"></p><p id="publish-readiness" class="help"></p></div>
           <div class="publish-actions">
             <button id="publish" type="button" class="primary">Publish first poll</button>
             <button id="publish-wheel-demo" type="button" aria-describedby="demo-publish-note" hidden>Run wheel demo</button>
@@ -132,7 +183,7 @@
         </details>
         <div id="host-choice-card" class="choice-card" hidden></div>
         <details id="named-choices" class="queue-entry-panel" hidden>
-          <summary>Named choices <span id="named-choice-count"></span></summary>
+          <summary><span id="named-choice-label">Add a viewer’s Choice</span> <span id="named-choice-count"></span></summary>
           <div class="named-choices-content">
             <p id="named-choice-help" class="help"></p>
             <form id="named-choice-form" class="compact-form">
@@ -162,7 +213,6 @@
         <button id="review-all-settings" class="review-all-settings" type="button" aria-haspopup="dialog">Review all settings</button>
         <p id="setup-save-status" class="help" role="status" hidden></p>
         <div class="session-actions" id="session-actions" hidden>
-          <button id="add-demo" type="button" hidden>Add sample requests</button>
           <button id="conductors-choice" type="button" aria-pressed="false" hidden>Add Conductors Choice</button>
           <button id="pause" type="button">Pause and edit rules</button>
           <button id="stop" type="button" class="quiet">Close suggestions</button>
@@ -203,16 +253,25 @@
             <legend class="sr-only">Round rules</legend>
             <div id="quick-settings">
               <div class="field">
+                <label for="marbles-mode">Round format</label>
+                <select name="marblesMode" id="marbles-mode" aria-describedby="marbles-mode-help">
+                  <option value="off">DinkDonk polls</option>
+                  <option value="titles">Marbles · Approved titles</option>
+                  <option value="play">Marbles · !play signups</option>
+                </select>
+                <p class="help" id="marbles-mode-help"></p>
+              </div>
+              <div class="field" id="approval-setting">
                 <label for="mode">Approval mode</label>
                 <select name="mode" id="mode"><option value="manual">Review eligible requests</option><option value="auto">Auto-approve eligible requests</option></select>
               </div>
-              <div class="field">
+              <div class="field" id="ballot-mode-setting">
                 <label for="ballot-mode">Ballot entries</label>
                 <select id="ballot-mode" name="ballotMode" aria-describedby="ballot-entries-help">
-                  <option value="movies">Titles + named choices</option>
+                  <option value="movies">Title requests + host picks</option>
                   <option value="people">People’s choices only</option>
                 </select>
-                <p id="ballot-entries-help" class="help">Approved titles go on the ballot. If a named choice wins, that viewer picks what to watch.</p>
+                <p id="ballot-entries-help" class="help">Approved requests go on the ballot. Only the host can add a viewer’s Choice entry.</p>
               </div>
               <div id="blind-booking-settings" class="field">
                 <label for="ballot-format">Ballot format</label>
@@ -232,7 +291,7 @@
                   <label class="poll-check"><input type="checkbox" data-blind-clue="decade"> Release decade</label>
                 </fieldset>
               </div>
-              <div class="field">
+              <div class="field" id="media-setting">
                 <label for="media-mode">Accept requests for</label>
                 <select id="media-mode" name="mediaMode" aria-describedby="media-help">
                   <option value="movie">Movies only</option>
@@ -241,9 +300,9 @@
                 </select>
                 <p id="media-help" class="help" hidden></p>
               </div>
-              <div class="field-pair">
+              <div class="field-pair" id="limit-settings">
                 <label>Max approved per viewer<input name="perPerson" type="number" min="1" max="1000" placeholder="Unlimited" aria-describedby="viewer-limit-help"></label>
-                <label>Auto-publish after<input name="autoAt" type="number" min="2" placeholder="Manual" aria-describedby="auto-publish-help"></label>
+                <label id="auto-publish-setting">Auto-publish after<input name="autoAt" type="number" min="2" placeholder="Manual" aria-describedby="auto-publish-help"></label>
               </div>
               <p class="help" id="auto-publish-help">Auto-publish counts approved titles. Leave blank to publish manually.</p>
               <p id="viewer-limit-help" class="help"></p>
@@ -320,6 +379,7 @@
                   <p class="help" id="low-votes-status"></p>
                 </div>
                 <p class="help">Only showings inside this window count toward the rewatch gap.</p>
+                <div id="marbles-zone-slot" hidden></div>
                 <div class="field-pair">
                   <label>From<input name="from" type="time"></label>
                   <label>Until<input name="to" type="time"></label>
@@ -354,10 +414,10 @@
                   <label class="poll-check"><input id="poll-broadcast" type="checkbox"> Post poll links in DGG chat</label>
                   <label class="poll-check"><input id="poll-shuffle" type="checkbox"> Shuffle choices in all polls</label>
                 </div>
-                <div class="poll-settings-subgroup">
+                <div class="poll-settings-subgroup" id="poll-zone-slot">
                     <h3>Time zone</h3>
-                  <div class="field">
-                    <label for="zone">Time zone for poll titles and showing times</label>
+                  <div class="field" id="zone-setting">
+                    <label for="zone"><span id="zone-label">Time zone for poll titles and showing times</span></label>
                     <select name="zone" id="zone" required>
                       <option value="UTC">UTC</option>
                       <option value="Europe/Berlin">Central European time</option>

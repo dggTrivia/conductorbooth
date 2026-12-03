@@ -1,0 +1,19 @@
+.showcase-header, .showcase-main { width: min(100%,1600px); margin: auto; padding: 14px 24px; }
+.showcase-header { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 20px; align-items: baseline; }
+.showcase-header a { color: var(--amber); font-weight: 750; text-decoration: none; }
+.showcase-header p { color: var(--muted); font-size: .9rem; }
+.showcase-main h1 { margin-bottom: 12px; font-size: 1.65rem; }
+#showcase-modes, #showcase-actions, .showcase-toolbar, .showcase-options {
+  display: flex; flex-wrap: wrap; gap: 7px 8px; align-items: center;
+}
+.showcase-toolbar { justify-content: space-between; margin: 10px 0; }
+.showcase-options label { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
+.showcase button, .showcase select { min-height: 34px; padding: 6px 10px; }
+.showcase button[aria-pressed=true] { color: var(--amber); border-color: #a98457; background: #392d1d; }
+#showcase-status { margin: 0 0 8px; color: var(--muted); font-size: .9rem; }
+#showcase-stage {
+  height: max(320px,calc(100dvh - 198px));
+  position: relative; overflow: hidden;
+  background: #17191e; border: 1px solid var(--line); border-radius: 10px;
+}
+#showcase-stage iframe { position: absolute; border: 0; transform-origin: top left; }

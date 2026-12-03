@@ -1,4 +1,4 @@
-import {blindClueSettings, conductorsChoice, defaults, mediaModes, namedChoice, pollDefaults, pollSharedDefaults, runoffCount, wheelModes} from './public/shared.js';
+import {blindClueSettings, conductorsChoice, defaults, marblesModes, mediaModes, namedChoice, pollDefaults, pollSharedDefaults, runoffCount, wheelModes} from './public/shared.js';
 export {defaults, pollDefaults, pollSharedDefaults};
 export const genres = ['Action','Adventure','Animation','Comedy','Crime','Documentary','Drama','Family','Fantasy','History','Horror','Kids','Music','Mystery','News','Reality','Romance','Science Fiction','Soap','Talk','TV Movie','Thriller','War','Western'];
 export const mediaId = (type,id) => type === 'tv' ? 'tv:' + id : id;
@@ -32,6 +32,8 @@ export function validateRules(input) {
   }
   const {mode, genreMatch, from, to, zone} = {...defaults, ...input};
   const mediaMode = validateMediaMode(input.mediaMode);
+  const marblesMode = input.marblesMode === 'choices' ? 'play' : input.marblesMode ?? defaults.marblesMode;
+  if (!Object.hasOwn(marblesModes,marblesMode)) throw new Error('Choose how to run the round.');
   const ballotMode = input.ballotMode ?? defaults.ballotMode;
   const wheelAfter = input.wheelAfter ?? defaults.wheelAfter;
   const wheelMode = input.wheelMode ?? defaults.wheelMode;
@@ -73,7 +75,7 @@ export function validateRules(input) {
       typeof pollShared.broadcast !== 'boolean' || typeof pollShared.randomize !== 'boolean') {
     throw new Error('Choose valid shared poll settings.');
   }
-  return {mode, mediaMode, ballotMode, wheelAfter, wheelMode, wheelSize:number('wheelSize',2,Number.MAX_SAFE_INTEGER),
+  return {mode, mediaMode, ballotMode, marblesMode, wheelAfter, wheelMode, wheelSize:number('wheelSize',2,Number.MAX_SAFE_INTEGER),
     blindBooking:ballotMode === 'movies' && input.blindBooking === true, blindClues:blindClueSettings(input),
     genreMatch, genres: [...new Set(input.genres)], excludedGenres:[...new Set(excludedGenres)],
     from, to, zone, yearFrom, yearTo, pollShared,
@@ -103,8 +105,10 @@ export function parseFrame(frame) {
   if (typeof frame !== 'string' || !frame.startsWith('MSG ')) return null;
   try {
     const {id, nick, data, timestamp} = JSON.parse(frame.slice(4));
-    if (typeof nick === 'string' && nick && typeof data === 'string' && /^!rqchoice$/i.test(data.trim())) {
-      return {id,user:nick,choice:true,timestamp};
+    if (typeof nick === 'string' && nick && typeof data === 'string') {
+      const text = data.trim().toLowerCase();
+      if (text === '!rqchoice') return {id,user:nick,choice:true,timestamp};
+      if (text === '!play') return {id,user:nick,play:true,timestamp};
     }
     const command = typeof data === 'string' && /^!(rqmovie|rqshow)\s+(.+?)\s*$/i.exec(data.trim());
     return typeof nick === 'string' && nick && command

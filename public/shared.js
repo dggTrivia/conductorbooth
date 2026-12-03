@@ -1,8 +1,14 @@
-export const serverRevision = 23;
+export const serverRevision = 31;
+export const movieFrameRate = 24000 / 1001;
+export const movieFrameMs = 1000 / movieFrameRate;
 export const brandName = 'Conductor’s Booth';
 export const mediaModes = {movie:'Movies only', mixed:'Movies and TV shows', tv:'TV shows only'};
+export const marblesModes = {off:'DinkDonk polls', titles:'Marbles · Approved titles', play:'Marbles · !play signups'};
+export const isMarbles = rules => !!rules?.marblesMode && rules.marblesMode !== 'off';
+export const usesNames = rules => isMarbles(rules) ? rules.marblesMode !== 'titles' : rules?.ballotMode === 'people';
 export function requestCommands(rules, tvRequestCommand) {
-  if (rules?.ballotMode === 'people') return [{name:'!rqchoice',hint:''}];
+  if (isMarbles(rules) && usesNames(rules)) return [{name:'!play',hint:''}];
+  if (usesNames(rules)) return [{name:'!rqchoice',hint:''}];
   const media = rules?.mediaMode;
   if (media === 'tv') return [{name:tvRequestCommand ? '!rqshow' : '!rqmovie',hint:'<show title or IMDb link>'}];
   if (media === 'mixed' && tvRequestCommand) return [{name:'!rqmovie',hint:'<movie title or IMDb link>'},
@@ -13,11 +19,16 @@ export const conductorsChoice = {id:'conductors-choice',title:'Conductors Choice
 export const namedChoice = id => typeof id === 'string' && id.startsWith('choice:')
   ? {id,title:id.slice(7) + ' Choice',custom:true} : null;
 export const textChoice = id => id === conductorsChoice.id ? conductorsChoice : namedChoice(id);
-export function showConductorsChoice(container, visible) {
+export function showConductorsChoice(container, visible, race = false, {stacked = false, showDetail = !stacked} = {}) {
   container.hidden = !visible;
-  if (visible && !container.firstChild) {
+  if (visible && (!container.firstChild || container.dataset.race !== String(race))) {
+    container.replaceChildren();
+    container.dataset.race = String(race);
     const copy = element('div');
-    copy.append(element('strong',null,conductorsChoice.title),element('small',null,'Added to the first ballot'));
+    const title = element('strong',null,conductorsChoice.title);
+    if (stacked) title.replaceChildren('Conductor’s',element('br'),'Choice');
+    copy.append(title);
+    if (showDetail) copy.append(element('small',null,race ? 'Added to the race' : 'Added to the first ballot'));
     container.append(poster(conductorsChoice),copy);
   }
 }
@@ -38,7 +49,7 @@ export const defaults = {
   mode: 'manual', genres: [], excludedGenres: [], genreMatch: 'any', runtime: null, months: null,
   from: '', to: '', zone: 'UTC', lowVotes: null, maxShowings: null, perPerson: 1, autoAt: null,
   yearFrom:null, yearTo:null, runoffSize:null, autoTiebreak:true, tiebreakMargin:0, mediaMode:'movie',
-  pollShared:pollSharedDefaults, pollSettings:pollDefaults, ballotMode:'movies', wheelAfter:'off', wheelMode:'winner', wheelSize:null,
+  pollShared:pollSharedDefaults, pollSettings:pollDefaults, ballotMode:'movies', marblesMode:'off', wheelAfter:'off', wheelMode:'winner', wheelSize:null,
   blindBooking:false, blindClues:blindClueDefaults
 };
 
@@ -62,7 +73,7 @@ export function renderApprovalProgress(panel, state, approved, host = false) {
   const goal = Number(state.rules?.autoAt);
   const remaining = Math.max(0, goal - approved);
   const collecting = state.phase === 'collecting';
-  panel.hidden = !goal || state.rules?.ballotMode === 'people' || (!collecting && !(host && state.phase === 'reviewing'));
+  panel.hidden = !goal || isMarbles(state.rules) || state.rules?.ballotMode === 'people' || (!collecting && !(host && state.phase === 'reviewing'));
   if (panel.hidden) return;
   const meter = panel.querySelector('progress');
   meter.max = goal;
@@ -89,31 +100,34 @@ export function renderRoundRules(list, rules, demo = false, showAll = false) {
   const include = rules.genres ?? [];
   const exclude = rules.excludedGenres ?? [];
   const entries = [];
-  if (showAll) {
+  if (showAll && isMarbles(rules)) entries.push(['Round format',marblesModes[rules.marblesMode]]);
+  if (showAll && !(isMarbles(rules) && usesNames(rules))) {
     entries.push(['Accept requests for', mediaModes[rules.mediaMode] ?? mediaModes.movie],
-      ['Approval',rules.mode === 'auto' ? 'Automatic' : 'Manual review'],
-      ['Publish',rules.autoAt ? `At ${rules.autoAt} approvals` : 'By button'],
+      ['Approval',rules.mode === 'auto' ? 'Automatic' : 'Manual review']);
+    if (!isMarbles(rules)) entries.push(['Publish',rules.autoAt ? `At ${rules.autoAt} approvals` : 'By button'],
       ...(rules.wheelAfter === 'first' ? [] : [[rules.wheelAfter === 'second' ? 'Ranked ballot spots' : 'Runoff spots',
         rules.runoffSize || (rules.wheelAfter === 'second' ? wheelFinalistDefault : '4 below 15, otherwise 5')]]),
       ...(rules.wheelAfter === 'second' ? [['Wheel spots',rules.wheelSize || 'All scored choices']] : []),
       ['DGG broadcast',demo ? 'Off (demo)' : rules.pollShared?.broadcast ? 'On' : 'Off']);
   }
-  if (rules.yearFrom || rules.yearTo || showAll) entries.push(['Release years',releaseRange(rules)]);
-  if (rules.perPerson || showAll) entries.push(['Approved per viewer',rules.perPerson || 'Unlimited']);
-  if (include.length || showAll) {
-    if (include.length || !exclude.length) entries.push(['Genres',include.join(', ') || 'Any genre']);
+  if (!(isMarbles(rules) && usesNames(rules))) {
+    if (rules.yearFrom || rules.yearTo || showAll) entries.push(['Release years',releaseRange(rules)]);
+    if (rules.perPerson || showAll) entries.push(['Approved per viewer',rules.perPerson || 'Unlimited']);
+    if (include.length || showAll) {
+      if (include.length || !exclude.length) entries.push(['Genres',include.join(', ') || 'Any genre']);
+    }
+    if (exclude.length) entries.push(['Genres',`NOT: ${exclude.join(', ')}`]);
+    if (rules.runtime || showAll) entries.push(['Max runtime',rules.runtime ? `${rules.runtime} min` : 'Any']);
+    if (rules.months || showAll) entries.push(['Rewatch gap',rules.months ? `${rules.months} months` : 'Off']);
+    if (rules.months && rules.from && rules.to) {
+      const zone = rules.zone?.split('/').at(-1).replaceAll('_',' ');
+      entries.push(['Showing window',`${rules.from}–${rules.to} (${zone})`]);
+    }
+    if (rules.months && rules.lowVotes != null && rules.lowVotes !== '') {
+      entries.push(['Exclude recent showings above',`${rules.lowVotes} watched votes in rating poll`]);
+    }
+    if (rules.maxShowings != null && rules.maxShowings !== '') entries.push(['Max past showings',rules.maxShowings]);
   }
-  if (exclude.length) entries.push(['Genres',`NOT: ${exclude.join(', ')}`]);
-  if (rules.runtime || showAll) entries.push(['Max runtime',rules.runtime ? `${rules.runtime} min` : 'Any']);
-  if (rules.months || showAll) entries.push(['Rewatch gap',rules.months ? `${rules.months} months` : 'Off']);
-  if (rules.months && rules.from && rules.to) {
-    const zone = rules.zone?.split('/').at(-1).replaceAll('_',' ');
-    entries.push(['Showing window',`${rules.from}–${rules.to} (${zone})`]);
-  }
-  if (rules.months && rules.lowVotes != null && rules.lowVotes !== '') {
-    entries.push(['Exclude recent showings above',`${rules.lowVotes} watched votes in rating poll`]);
-  }
-  if (rules.maxShowings != null && rules.maxShowings !== '') entries.push(['Max past showings',rules.maxShowings]);
   if (!showAll) list.closest('section').hidden = entries.length === 0;
   const key = JSON.stringify(entries);
   if (list.dataset.rules === key) return;
@@ -260,7 +274,7 @@ export function renderWeightedWheel(panel, state, sound) {
   const status = element('p','wheel-status',wheel.startedAt != null ? 'Get ready…' :
     wheel.lastEliminated ? `${wheel.lastEliminated} is out. ${wheel.entries.length} left.` : 'Ready to spin');
   status.setAttribute('role','status');
-  const guide = eliminating ? `Each spin removes one title. More ${wheel.unit} means a lower chance of going out.` :
+  const guide = eliminating ? `Each spin eliminates one choice. More ${wheel.unit} means a smaller slice and a better chance of staying in.` :
     `One spin picks the winner. More ${wheel.unit} means a bigger slice.`;
   const odds = element('p','wheel-odds-label',eliminating ? 'Chance of going out' : 'Chance of winning');
   list.setAttribute('aria-label',odds.textContent);
@@ -271,7 +285,9 @@ export function renderWeightedWheel(panel, state, sound) {
   const initialTime = Date.now();
   const initialFrame = performance.now();
   const duration = wheel.endAt - wheel.startedAt;
+  const fullTurns = Math.max(5,Math.round(duration / 1250));
   let lastPeg = 0;
+  let lastVisualFrame = -1;
   let lastBeat = -Infinity;
   let pointerMotion;
   function frame(timestamp) {
@@ -279,8 +295,12 @@ export function renderWeightedWheel(panel, state, sound) {
     const elapsed = initialTime + timestamp - initialFrame - wheel.startedAt;
     const t = Math.max(0,Math.min(1,elapsed / duration));
     // Ease in for the release, then coast gently to the selected slice.
-    const turns = (5 + target) * (1 - (1 - t) ** 4 * (1 + 4 * t));
-    if (!reduced.matches || t === 1) canvas.style.transform = `rotate(${turns}turn)`;
+    const turns = (fullTurns + target) * (1 - (1 - t) ** 4 * (1 + 4 * t));
+    const visualFrame = Math.floor(Math.max(0,elapsed) / movieFrameMs);
+    if (t === 1 || (!reduced.matches && visualFrame !== lastVisualFrame)) {
+      canvas.style.transform = `rotate(${turns}turn)`;
+      lastVisualFrame = visualFrame;
+    }
     const peg = Math.floor(turns * wheelPegs);
     if (t > 0 && status.textContent === 'Get ready…') status.textContent = eliminating ? 'Spinning to eliminate…' : 'Spinning for the winner…';
     if (peg !== lastPeg && t < 1 && timestamp - lastBeat > 34) {
@@ -338,32 +358,123 @@ export function runoffTally(summary,index) {
       .sort((a,b) => b.votes - a.votes)};
 }
 
+export function runoffReveal(summary, elapsed, demo = false) {
+  const tallies = summary?.tallies ?? [];
+  if (tallies.length < 2) return null;
+  const hold = demo ? 2100 : 3200;
+  const durations = [hold];
+  for (const [index,tally] of tallies.slice(0,-1).entries()) {
+    const before = new Map(tally.options.map(movie => [String(movie.id),movie.votes]));
+    const added = tallies[index+1].options.reduce((total,movie) =>
+      total + Math.max(0,movie.votes - (before.get(String(movie.id)) ?? 0)),0);
+    durations.push(hold,2000 + Math.min(4000,added * 125));
+  }
+  let offset = Math.max(0,elapsed);
+  const stage = durations.findIndex(duration => {
+    if (offset < duration) return true;
+    offset -= duration;
+    return false;
+  });
+  if (stage < 0) return null;
+
+  const index = Math.floor(stage / 2);
+  const eliminating = stage % 2 === 1;
+  const tally = tallies[index];
+  const counts = new Map(tally.options.map(option => [String(option.id),option.votes]));
+  const previous = new Map(tallies[index - 1]?.options.map(option => [String(option.id),option.votes]));
+  const justTransferred = new Set(!eliminating && index > 0 ? tallies[index - 1].eliminated.map(String) : []);
+  const out = new Map();
+  for (const earlier of tallies.slice(0,index)) {
+    const votes = new Map(earlier.options.map(option => [String(option.id),option.votes]));
+    for (const id of earlier.eliminated) out.set(String(id),{round:earlier.number,votes:votes.get(String(id))});
+  }
+  const eliminated = new Set(eliminating ? tally.eliminated.map(String) : []);
+  const opening = new Map(tallies[0].options.map(option => [String(option.id),option.votes]));
+  const openingOrder = new Map([...opening.keys()].map((id,index) => [id,index]));
+  const options = [...summary.options].sort((a,b) => (opening.get(String(b.id)) ?? 0) - (opening.get(String(a.id)) ?? 0) ||
+    (openingOrder.get(String(a.id)) ?? Infinity) - (openingOrder.get(String(b.id)) ?? Infinity));
+  const rows = options.map(movie => {
+    const id = String(movie.id);
+    const alreadyOut = out.get(id);
+    const votes = alreadyOut?.votes ?? counts.get(id) ?? 0;
+    const transfer = !eliminating && index > 0 && !alreadyOut && previous.has(id) ? Math.max(0,votes - previous.get(id)) : 0;
+    const draining = justTransferred.has(id);
+    return {...movie,votes,
+      eliminatedRound:eliminated.has(id) ? tally.number : alreadyOut?.round,
+      newlyOut:eliminated.has(id),
+      draining,transfer,barVotes:alreadyOut ? 0 : votes,
+      fromVotes:draining ? votes : transfer > 0 ? votes-transfer : null};
+  });
+  const names = rows.filter(movie => movie.newlyOut).map(movie => movie.title);
+  return {stage,offset,duration:durations[stage],options:rows,unit:summary.unit,voteScale:[...opening.values()].reduce((total,votes) => total + votes,0),
+    heading:eliminating ? 'Elimination' : index === 0 ? 'First preferences' : index === tallies.length - 1 ? 'Final count' : 'Votes transferred',
+    detail:names.length ? names.join(', ') + (names.length === 1 ? ' is out' : ' are out') : '',
+    round:tally.number,rounds:tallies.length};
+}
+
 export function renderResultRows(container,summary,otherLabel = '') {
   const maximum = Math.max(1,summary.voteScale ?? 0,...summary.options.map(option => option.votes));
-  container.replaceChildren(...summary.options.map((movie,index) => {
-    const row = element('li','vote-result');
+  const prior = [...container.children];
+  const reuse = summary.stage != null && prior.length === summary.options.length &&
+    summary.options.every((movie,index) => prior[index].dataset.resultId === String(movie.id));
+  const rows = summary.options.map((movie,index) => {
+    const row = reuse ? prior[index] : element('li','vote-result');
+    row.dataset.resultId = String(movie.id);
     const advances = summary.advanced?.some(id => String(id) === String(movie.id));
     const leader = summary.leaders?.some(id => String(id) === String(movie.id));
-    row.classList.toggle('is-advanced',advances || leader);
+    row.classList.toggle('is-advanced',!!(advances || leader));
     row.classList.toggle('is-eliminated',!!movie.eliminatedRound);
-    if (!summary.instantRunoff) row.style.setProperty('--result-width',`${movie.votes / maximum * 100}%`);
-    const info = element('div','vote-result-info');
+    row.classList.toggle('runoff-just-out',!!movie.newlyOut);
+    row.classList.toggle('runoff-transfer',movie.transfer > 0);
+    row.classList.toggle('runoff-drain',!!movie.draining);
+    const share = (movie.barVotes ?? movie.votes) / maximum;
+    if (!summary.instantRunoff) row.style.setProperty('--result-width',`${share*100}%`);
+    row.style.setProperty('--runoff-share',share);
+    if (movie.fromVotes != null) {
+      row.style.setProperty('--runoff-from',movie.fromVotes / maximum);
+      row.style.setProperty('--transfer-duration',`${summary.duration}ms`);
+      row.style.setProperty('--transfer-delay',`-${summary.offset}ms`);
+      row.style.setProperty('--transfer-frames',Math.ceil(summary.duration / movieFrameMs));
+    }
+    const info = reuse ? row.querySelector('.vote-result-info') : element('div','vote-result-info');
     const title = [movie.title,movie.year,movie.mediaType === 'tv' ? 'TV' : null].filter(Boolean).join(' · ');
-    info.append(element('strong',null,title));
-    const label = advances ? summary.advanceLabel ?? 'Advances' : leader ? summary.leaders.length > 1 ? 'Tied for first' : 'First place' :
+    const label = movie.transfer > 0 ? '+' + movie.transfer + ' transferred' :
+      advances ? summary.advanceLabel ?? 'Advances' : leader ? summary.leaders.length > 1 ? 'Tied for first' : 'First place' :
       movie.eliminatedRound ? `Eliminated · round ${movie.eliminatedRound}` : otherLabel;
-    if (label) info.append(element('span',null,label));
-    const count = element('div','vote-result-count');
-    count.append(element('strong',null,movie.votes),element('span',null,summary.instantRunoff
-      ? `votes · R${movie.eliminatedRound ?? summary.roundCount}` : summary.unit));
-    row.append(element('span','vote-rank',index+1),poster(movie),info,count);
+    if (!reuse) info.append(element('strong',null,title),element('span','vote-result-label'));
+    info.querySelector('.vote-result-label').textContent = label;
+    const count = reuse ? row.querySelector('.vote-result-count') : element('div','vote-result-count');
+    const unit = summary.instantRunoff ? `votes · R${movie.eliminatedRound ?? summary.roundCount}` :
+      summary.stage != null && movie.barVotes === 0 && movie.eliminatedRound ? `was ${movie.votes}` : summary.unit;
+    if (!reuse) {
+      count.append(element('strong'),element('span'));
+      row.append(element('span','vote-rank',index+1),poster(movie),info,count);
+    }
+    count.firstElementChild.textContent = movie.barVotes ?? movie.votes;
+    count.lastElementChild.textContent = unit;
+    if (movie.fromVotes != null && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      const value = count.firstElementChild;
+      const final = movie.barVotes ?? movie.votes;
+      const started = performance.now() - summary.offset;
+      const frame = now => {
+        if (!value.isConnected || container.dataset.runoffStage !== String(summary.stage)) return;
+        const elapsed = Math.max(0,now-started);
+        const progress = Math.min(1,Math.floor(elapsed / movieFrameMs) * movieFrameMs / summary.duration);
+        value.textContent = elapsed >= summary.duration ? final : Math.round(movie.fromVotes + (final-movie.fromVotes)*progress);
+        if (elapsed < summary.duration) requestAnimationFrame(frame);
+      };
+      value.textContent = Math.round(movie.fromVotes + (final-movie.fromVotes)*Math.min(1,summary.offset/summary.duration));
+      requestAnimationFrame(frame);
+    }
     row.title = `${title} · ${movie.votes} ${summary.unit}${label ? ' · '+label : ''}`;
     return row;
-  }));
+  });
+  container.dataset.runoffStage = summary.stage ?? '';
+  if (!reuse) container.replaceChildren(...rows);
 }
 
 export const statuses = {approved:'Approved', pending:'In review', looking:'Checking', rejected:'Rejected'};
-export const phases = {idle:'Setup', collecting:'Taking requests', reviewing:'Suggestions closed', paused:'Suggestions paused', publishing:'Publishing', first:'First vote', wheel:'Weighted wheel',
+export const phases = {idle:'Setup', collecting:'Taking requests', reviewing:'Suggestions closed', paused:'Suggestions paused', marbles:'Race prepared', publishing:'Publishing', first:'First vote', wheel:'Weighted wheel',
   'publishing-runoff':'Publishing runoff', runoff:'Runoff', 'publishing-tiebreak':'Publishing tiebreaker',
   tiebreak:'Tiebreaker', 'publish-error':'Publication paused', complete:'Complete'};
 
@@ -374,6 +485,18 @@ export async function request(path, data) {
   return result;
 }
 
+export function stateReader(path) {
+  let etag, value;
+  return async () => {
+    // Retain the parsed state here so OBS still updates local timers on a 304.
+    const response = await fetch(path,{cache:'no-store',headers:etag ? {'If-None-Match':etag} : {},signal:AbortSignal.timeout(5000)});
+    if (response.status === 304 && value) return {value,changed:false};
+    if (!response.ok) throw new Error('The local server returned an error.');
+    value = await response.json();
+    etag = response.headers.get('ETag');
+    return {value,changed:true};
+  };
+}
 export function pollTime(endTime) {
   const remaining = Math.max(0, Math.ceil(endTime - Date.now() / 1000));
   return remaining ? `${Math.floor(remaining / 60)}:${String(remaining % 60).padStart(2,'0')}` : 'Closed';

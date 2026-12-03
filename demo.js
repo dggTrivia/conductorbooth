@@ -1,8 +1,10 @@
 import {extraDemoMovies} from './demo-bank.js';
-import {conductorsChoice, textChoice} from './public/shared.js';
+import {conductorsChoice, textChoice, usesNames} from './public/shared.js';
 import {dinkMediaOption, normalize, parseQuery} from './rules.js';
 
-export const starterDemoCount = 30;
+const demoBankSize = 200;
+const demoNames = Array.from({length:demoBankSize},(_,index) =>
+  'choice:DemoRacer' + String(index + 1).padStart(3,'0'));
 
 export const demoMovies = [
   [1091,'The Thing',1982,109,['Horror','Mystery','Science Fiction'],'tzGY49kseSE9QAKk47uuDGwnSCu.jpg'],
@@ -54,9 +56,30 @@ const demoShows = [
   poster:poster ? 'https://image.tmdb.org/t/p/w92/' + poster : null
 }));
 
-const demoMixed = demoMovies.flatMap((movie,index) => demoShows[index] ? [movie,demoShows[index]] : [movie]);
+// Fictional TV fixtures extend the real sample shows without external lookups.
+const settings = ['Harbor','Mountain','Station','Library','Island','Hotel','Garden','Market','Valley','Museum','Abbey','Frontier'];
+const series = ['After Hours','Archives','Chronicles','Dispatch','Files','Lights','Mysteries','Outpost',
+  'Patrol','Return','Secrets','Signal','Stories','Tales','Watch','Weekend'];
+const demoTvGenres = ['Drama','Mystery','Comedy','Adventure','Documentary','Crime'];
+for (const [seriesIndex,subtitle] of series.entries()) {
+  for (const [settingIndex,setting] of settings.entries()) {
+    const index = seriesIndex * settings.length + settingIndex;
+    demoShows.push({id:'tv:' + (950000 + index),mediaType:'tv',title:setting + ' ' + subtitle,
+      year:1985 + index % 38,runtime:24 + index % 49,genres:[demoTvGenres[index % demoTvGenres.length]],poster:null});
+  }
+}
+const demoMixed = demoMovies.flatMap((movie,index) => [movie,demoShows[index]]);
 export function demoBank(mode) {
-  return mode === 'tv' ? demoShows : mode === 'mixed' ? demoMixed : demoMovies;
+  return mode === 'tv' ? demoShows : mode === 'mixed' ? demoMixed.slice(0,demoBankSize) : demoMovies;
+}
+
+export function availableDemoEntries({rules,requests,choiceIds = []}) {
+  if (usesNames(rules)) {
+    const used = new Set(choiceIds.map(id => id.toLowerCase()));
+    return demoNames.filter(id => !used.has(id.toLowerCase()));
+  }
+  const used = new Set(requests.map(row => row.movie?.id));
+  return demoBank(rules.mediaMode).filter(movie => !used.has(movie.id));
 }
 
 export const demoDefaults = {timing:'quick',outcome:'automatic',sampleHistory:false};
@@ -75,7 +98,7 @@ export function lookupDemo(raw,mode,now) {
   const mockShow = {id:'tv:900004',mediaType:'tv',title:'Demo Upcoming Show',year,runtime:45,genres:['Drama'],
     firstAirDate:new Date(now + 30 * day).toISOString().slice(0,10)};
   const extras = type === 'tv' ? [mockShow] : type === 'movie' ? recent : [...recent,mockShow];
-  return [...demoBank(type),...extras].find(movie => query.imdbId ? demoImdb.get(movie.id) === query.imdbId :
+  return [...(type === 'mixed' ? demoMixed : demoBank(type)),...extras].find(movie => query.imdbId ? demoImdb.get(movie.id) === query.imdbId :
     normalize(movie.title) === normalize(query.title) && (!query.year || String(movie.year) === query.year)) ?? null;
 }
 

@@ -1,5 +1,6 @@
 import {$, defaults, element, phases, pollTime, poster, releaseRange, renderResultRows, renderRoundRules, request, runoffCount, runoffTally, serverRevision, statuses} from './shared.js';
-import {blindClueSettings, conductorsChoice, headToHeadChoices, mediaModes, renderApprovalProgress, renderWeightedWheel, requestCommands, showConductorsChoice, wheelFinalistDefault, wheelModes} from './shared.js';
+import {stateReader} from './shared.js';
+import {blindClueSettings, conductorsChoice, headToHeadChoices, isMarbles, mediaModes, renderApprovalProgress, renderWeightedWheel, requestCommands, showConductorsChoice, usesNames, wheelFinalistDefault, wheelModes} from './shared.js';
 
 const wheelSoundToggle = $('#wheel-sound');
 let wheelAudio;
@@ -82,7 +83,8 @@ let busy = false;
 let message = '';
 let renderedRows = '';
 let setupFilled = false;
-let lastState = '';
+const readHostState = stateReader('/api/state');
+let lastPolledState;
 let serverOnline = false;
 let currentAction = '';
 let editorPhase = '';
@@ -189,10 +191,13 @@ apiKeysForm.addEventListener('input',() => {
 });
 const overlayStandby = $('#overlay-standby');
 const overlayWheelStandby = $('#overlay-wheel-standby');
+const overlayStaticMarbles = $('#overlay-static-marbles');
 function overlayUrl(path) {
   const url = new URL(path,location.origin);
-  const standby = url.searchParams.get('style') === 'wheel' ? overlayWheelStandby : overlayStandby;
+  const wheel = url.searchParams.get('style') === 'wheel';
+  const standby = wheel ? overlayWheelStandby : overlayStandby;
   if (standby.checked) url.searchParams.set('always_on','');
+  if (!wheel && overlayStaticMarbles.checked) url.searchParams.set('static_marbles','');
   return url.href;
 }
 function updateOverlayLinks() {
@@ -200,8 +205,8 @@ function updateOverlayLinks() {
     button.previousElementSibling.href = overlayUrl(button.dataset.copy);
   }
 }
-for (const standby of [overlayStandby,overlayWheelStandby]) {
-  standby.addEventListener('change',() => {
+for (const option of [overlayStandby,overlayWheelStandby,overlayStaticMarbles]) {
+  option.addEventListener('change',() => {
     $('#copy-status').hidden = true;
     updateOverlayLinks();
   });
@@ -311,8 +316,9 @@ function setupPollFields(settings) {
 
 function renderSetup(state) {
   const editable = ['idle','complete','paused'].includes(state.phase);
+  const marbles = isMarbles(state.rules);
   const unavailable = busy || !serverOnline;
-  const peopleOnly = state.rules.ballotMode === 'people';
+  const peopleOnly = usesNames(state.rules);
   const canReview = queueOpen(state);
   const paused = state.phase === 'paused';
   const filling = !setupFilled;
@@ -328,7 +334,7 @@ function renderSetup(state) {
   $('#settings-review-fields').disabled = !editable || unavailable;
   $('#settings-review-status').textContent = paused ? 'Apply rules and reopen to use these edits in this round.' :
     editable ? 'Setup changes are saved for the next round.' :
-    canReview ? 'Pause suggestions to edit the round settings.' : 'Round settings are locked during voting.';
+    canReview ? 'Pause suggestions to edit the round settings.' : 'Round settings are locked until the round ends.';
   if (!setupFilled) {
     const initialRules = state.nextRules ?? state.rules;
     $('#genres').replaceChildren();
@@ -345,6 +351,7 @@ function renderSetup(state) {
         else control.value = value ?? '';
       }
     }
+    $('#marbles-mode').value = initialRules.marblesMode === 'choices' ? 'play' : initialRules.marblesMode ?? 'off';
     $('#poll-visibility').value = initialRules.pollShared.resultState;
     $('#poll-broadcast').checked = initialRules.pollShared.broadcast;
     $('#poll-shuffle').checked = initialRules.pollShared.randomize;
@@ -397,8 +404,8 @@ function renderSetup(state) {
   for (const control of $('#host-movie-form').elements) control.disabled = unavailable;
   const preparing = state.phase === 'idle';
   $('#connect-dink').hidden = !preparing || state.keys.dink;
-  $('#start').hidden = !preparing || !state.keys.dink;
-  $('#start').disabled = unavailable || !state.keys.dink;
+  $('#start').hidden = !preparing;
+  $('#start').disabled = unavailable;
   $('#start-demo').hidden = !preparing;
   $('#start-demo').disabled = unavailable;
   $('#resume').hidden = state.phase !== 'paused';
@@ -418,7 +425,7 @@ function renderSetup(state) {
   if (viewerLimitForm.hidden) displayedViewerLimit = undefined;
   $('#active-viewer-limit').textContent = state.rules.perPerson == null
     ? 'Active limit: Unlimited' : `Active: ${state.rules.perPerson} approved · ${state.rules.perPerson + 2} total with pending`;
-  const canReset = ['idle','complete','collecting','reviewing','paused'].includes(state.phase) &&
+  const canReset = ['idle','complete','collecting','reviewing','paused','marbles'].includes(state.phase) &&
     (state.phase !== 'idle' || state.requests.length || state.polls.length);
   const demoComplete = state.demo && state.phase === 'complete';
   $('#prepare-round').hidden = !canReset || demoComplete || state.serverRevision !== serverRevision;
@@ -430,7 +437,7 @@ function renderSetup(state) {
   $('#reset-help').textContent = 'Restoring defaults rechecks the saved queue.';
   $('#session-actions').hidden = !canReview;
   $('#demo-help').hidden = !state.demo;
-  $('#demo-help').textContent = state.demoControls ? 'Polls and simulated chat stay local. Use Demo controls to test vote outcomes and sample history.' :
+  $('#demo-help').textContent = marbles ? 'Local demo · Add sample racers or simulate chat.' : state.demoControls ? 'Polls and simulated chat stay local. Use Demo controls to test vote outcomes and sample history.' :
     'Demo stays local: no polls or chat posts. Polls run for 12 seconds; watch-history rules use empty history.';
   const demoVoting = votePhases.includes(state.phase);
   const demoSetup = ['collecting','paused'].includes(state.phase);
@@ -448,13 +455,19 @@ function renderSetup(state) {
   $('#demo-fixture-help').hidden = !demoSetup || !demoSettingsForm.elements.sampleHistory.checked;
   $('#close-demo-vote').hidden = !demoVoting;
   demoChatForm.hidden = state.phase !== 'collecting';
-  demoChatForm.elements.command.placeholder = peopleOnly ? '!rqchoice' : state.rules.mediaMode === 'tv' ? '!rqshow Fargo' : '!rqmovie The Thing';
+  demoChatForm.elements.command.placeholder = peopleOnly ? requestCommands(state.rules,true)[0].name : state.rules.mediaMode === 'tv' ? '!rqshow Fargo' : '!rqmovie The Thing';
   for (const control of demoChatForm.elements) control.disabled = unavailable;
-  $('#add-demo').hidden = !state.demo;
-  $('#add-demo').disabled = unavailable || (state.demoStarterRemaining ?? state.demoRemaining) <= 0;
-  $('#add-demo-five').hidden = !state.demo || state.phase !== 'collecting' || peopleOnly || !Number.isInteger(state.demoRemaining);
-  $('#add-demo-five').disabled = unavailable || state.demoRemaining <= 0;
-  $('#add-demo-five').textContent = state.demoRemaining ? `Add ${Math.min(5,state.demoRemaining)} demo titles · ${state.demoRemaining} left` : 'Demo bank empty';
+  const demoRemaining = state.demoRemaining ?? 0;
+  const demoKind = peopleOnly ? 'usernames' : state.rules.mediaMode === 'tv' ? 'shows' : state.rules.mediaMode === 'mixed' ? 'titles' : 'movies';
+  $('#demo-bank-actions').hidden = !state.demo || state.phase !== 'collecting';
+  $('#demo-bank-count').textContent = demoRemaining ? demoRemaining + ' sample ' + demoKind + ' left' : 'Demo bank empty';
+  for (const [id,count] of [['add-demo',1],['add-demo-five',5]]) {
+    const button = $('#' + id);
+    const size = Math.min(count,demoRemaining);
+    button.disabled = unavailable || !size;
+    button.textContent = '+' + (size || count);
+    button.setAttribute('aria-label','Add ' + size + ' from the demo bank');
+  }
   $('#end-demo').hidden = !state.demo;
   $('#end-demo').disabled = unavailable;
   $('#end-demo').textContent = demoComplete ? 'Return to setup' : 'End demo';
@@ -462,34 +475,37 @@ function renderSetup(state) {
   const namedCount = state.choices?.length ?? 0;
   const approved = peopleOnly ? 0 : state.requests.filter(row => row.status === 'approved').length;
   const ballotCount = approved + namedCount + Number(!!state.includeConductorsChoice);
-  const ready = namedCount ? ballotCount >= 2 : approved >= 2;
+  const ready = marbles ? ballotCount > 0 : namedCount ? ballotCount >= 2 : approved >= 2;
   $('#publish-panel').hidden = !canReview;
+  $('#publish-heading').textContent = marbles ? 'Marbles lineup' : 'First poll';
   $('#publish').disabled = unavailable || !ready;
-  $('#publish-wheel-demo').hidden = !state.demo || state.serverRevision !== serverRevision;
+  $('#publish-wheel-demo').hidden = marbles || !state.demo || state.serverRevision !== serverRevision;
   $('#publish-wheel-demo').disabled = unavailable || !ready;
-  $('#publish-target').textContent = publicationTarget(state);
-  $('#publish-readiness').textContent = ready ? `${ballotCount} choices on the first ballot.`
+  $('#publish-target').textContent = marbles ? 'One marble per entrant · Close entries when ready' : publicationTarget(state);
+  $('#publish-readiness').textContent = marbles ? (ballotCount ? String(ballotCount) + ' ready to race' : 'Waiting for entrants') : ready ? `${ballotCount} choices on the first ballot.`
     : peopleOnly || namedCount ? 'Add at least two choices to publish.' : `${approved} of 2 titles approved to publish.`;
   renderApprovalProgress($('#host-approval-progress'),state,approved,true);
   const choiceButton = $('#conductors-choice');
-  choiceButton.hidden = state.serverRevision !== serverRevision;
+  choiceButton.hidden = marbles || state.serverRevision !== serverRevision;
   choiceButton.disabled = unavailable;
   choiceButton.setAttribute('aria-pressed',String(!!state.includeConductorsChoice));
   choiceButton.textContent = state.includeConductorsChoice ? 'Remove Conductors Choice' : 'Add Conductors Choice';
-  $('#publish').textContent = state.demo ? 'Run demo poll' : 'Publish first poll';
-  $('#demo-publish-note').hidden = !state.demo;
-  if (state.demo) $('#publish').setAttribute('aria-describedby','demo-publish-note');
+  $('#publish').textContent = marbles ? 'Prepare race' : state.demo ? 'Run demo poll' : 'Publish first poll';
+  $('#demo-publish-note').hidden = !state.demo || marbles;
+  if (state.demo && !marbles) $('#publish').setAttribute('aria-describedby','demo-publish-note');
   else $('#publish').removeAttribute('aria-describedby');
   $('#poll-summary').hidden = false;
-  $('#poll-summary').textContent = state.rules.wheelAfter && state.rules.wheelAfter !== 'off'
+  $('#poll-summary').textContent = marbles ? 'Marbles on Stream · Manual start' : state.rules.wheelAfter && state.rules.wheelAfter !== 'off'
     ? `${state.rules.wheelAfter === 'first' ? 'First vote' : 'First vote → Ranked vote'} → ${wheelModes[state.rules.wheelMode] ?? wheelModes.winner}`
     :
     state.rules.pollSettings.slice(0,2).map(poll => poll.duration + ' min ' + pollTypes[poll.type].toLowerCase())
       .concat((state.rules.autoTiebreak ?? true) ? `${state.rules.pollSettings[2].duration} min tiebreaker ${state.rules.tiebreakMargin ? `within ${state.rules.tiebreakMargin} pp` : 'if tied'}` : 'Manual 1v1 available').join(' · ');
   $('#stop').hidden = state.phase !== 'collecting' || state.serverRevision !== serverRevision;
   $('#stop').disabled = unavailable;
+  $('#stop').textContent = marbles && peopleOnly ? 'Close signups' : 'Close suggestions';
   $('#reopen-suggestions').hidden = state.phase !== 'reviewing';
   $('#reopen-suggestions').disabled = unavailable;
+  $('#reopen-suggestions').textContent = marbles && peopleOnly ? 'Reopen signups' : 'Reopen suggestions';
   $('#recovery').hidden = state.phase !== 'publish-error';
   $('#recovery-help').textContent = state.uncertain
     ? 'DinkDonk may already have received the poll. Check DinkDonk and enter the existing poll ID to reconnect.'
@@ -532,6 +548,7 @@ function currentRules() {
 }
 
 const draftSections = {
+  'Round format':['marblesMode'],
   'Approval and requests':['mode','mediaMode','perPerson'],
   'Ballot and clues':['ballotMode','blindBooking','blindClues'],
   'Eligibility':['runtime','months','maxShowings','yearFrom','yearTo','genres','excludedGenres','lowVotes','from','to'],
@@ -551,7 +568,7 @@ function updateDraftSummary(config) {
   draft.textContent = canSaveSetup(snapshot) ? setupSaveStatus : changes.length ? 'Pending changes · ' + changes.join(', ') :
     paused ? 'No changes yet. You can reopen with the current rules.' : '';
   const warning = $('#settings-publish-warning');
-  const autoPublish = config.ballotMode !== 'people' && Number(config.autoAt) >= 2;
+  const autoPublish = !isMarbles(config) && config.ballotMode !== 'people' && Number(config.autoAt) >= 2;
   warning.hidden = !paused || !autoPublish;
   const post = !snapshot?.demo && config.pollShared.broadcast ? ' and posts the link in DGG' : '';
   const current = snapshot?.requests.filter(row => row.status === 'approved').length ?? 0;
@@ -594,7 +611,8 @@ function saveSetup() {
 }
 
 const pollFlowArts = {single_choice:'single',multi_choice:'multi',ranked_choice:'ranked',point_assignment:'points',instant_runoff:'elimination'};
-const flowArtPieces = {requests:3,people:3,blind:4,single:3,multi:3,ranked:3,points:3,elimination:3,tiebreak:2,wheel:1,winner:1};
+const flowArtPieces = {requests:3,people:3,blind:4,single:3,multi:3,ranked:3,points:3,elimination:3,tiebreak:2,wheel:1,winner:1,
+  'race-signups':3,'race-titles':2,'race-lineup':3,'marble-track':3,'race-finish':1};
 
 function settingsFlowArt(kind) {
   const art = element('div',`settings-flow-art flow-art-${kind}`);
@@ -611,7 +629,7 @@ function renderSettingsFlow(config) {
   const second = config.wheelAfter !== 'first';
   const description = index => `${pollTypes[config.pollSettings[index].type] ?? 'Vote'} · ${config.pollSettings[index].duration} min`;
   const voteArt = index => pollFlowArts[config.pollSettings[index].type] ?? 'single';
-  const steps = [config.ballotMode === 'people' ? ['Viewer signups','People’s choices','people'] :
+  let steps = [config.ballotMode === 'people' ? ['Viewer signups','People’s choices','people'] :
     ['Requests',mediaModes[config.mediaMode] ?? mediaModes.movie,'requests'],
   [config.blindBooking ? 'Blind ballot' : 'First poll',description(0),config.blindBooking ? 'blind' : voteArt(0)]];
   if (second) steps.push(ranked ? ['Ranked vote',`${config.runoffSize || wheelFinalistDefault} finalist spots · ${config.pollSettings[1].duration} min`,'ranked'] :
@@ -620,6 +638,16 @@ function renderSettingsFlow(config) {
   const tiebreak = config.autoTiebreak && !wheel
     ? `${Number(config.tiebreakMargin) > 0 ? `Within ${percentagePoints(config.tiebreakMargin)}` : 'Exact tie'} · ${description(2)}` : '';
   steps.push(['Winner',tiebreak ? 'After the runoff or tiebreaker' : wheel ? 'Selected by the wheel' : 'After the runoff or host 1v1','winner',tiebreak]);
+  if (isMarbles(config)) {
+    const commands = requestCommands(config,true).map(command => command.name).join(' / ');
+    steps = [
+      [usesNames(config) ? 'Chat signups' : 'Title requests',commands + ' in DGG chat',
+        usesNames(config) ? 'race-signups' : 'race-titles'],
+      ['Prepare lineup',usesNames(config) ? 'One marble per viewer' : 'One marble per approved title','race-lineup'],
+      ['Run the race','Paste entrants or import CSV','marble-track'],
+      ['Race results','Shown in Marbles on Stream','race-finish']
+    ];
+  }
   const key = JSON.stringify(steps);
   for (const flow of flowDiagrams) {
     if (flow.dataset.flow === key) continue;
@@ -637,7 +665,7 @@ function renderSettingsFlow(config) {
   }
   hostRoundFlow.hidden = false;
   const note = $('#settings-flow-note');
-  note.hidden = !second;
+  note.hidden = isMarbles(config) || !second;
   note.textContent = ranked ? 'The host can choose a 1v1 after the ranked vote in place of the wheel.' :
     'The host can open a top-two 1v1 after the runoff when the third poll is still available.';
 }
@@ -740,6 +768,10 @@ function chatRequestUsage(config) {
 }
 
 function announcementText(config) {
+  if (usesNames(config) && isMarbles(config)) {
+    const command = requestCommands(config,true)[0].name;
+    return '> dinkDonk Type ' + command + ' in DGG chat to join the marble race. dinkDonk';
+  }
   if (config.ballotMode === 'people') return '> dinkDonk Type !rqchoice to enter. If your choice wins the vote, you pick what we watch. dinkDonk';
   const parts = [`> dinkDonk ${chatRequestUsage(config)}`];
   if (config.yearFrom || config.yearTo) parts.push(releaseRange(config));
@@ -770,10 +802,44 @@ function announcementText(config) {
 
 function updateSummary() {
   const config = currentRules();
+  const marbles = isMarbles(config);
+  const names = marbles && usesNames(config);
+  const zoneSlot = $(marbles ? '#marbles-zone-slot' : '#poll-zone-slot');
+  const zone = $('#zone-setting');
+  if (zone.parentElement !== zoneSlot) zoneSlot.append(zone);
+  $('#marbles-zone-slot').hidden = !marbles;
+  $('#zone-label').textContent = marbles ? 'Time zone for showing windows' : 'Time zone for poll titles and showing times';
+  $('#marbles-mode').disabled = snapshot?.phase === 'paused' || snapshot?.serverRevision !== serverRevision;
+  $('#marbles-mode-help').textContent = {
+    off:'Collect entries and vote on DinkDonk.',
+    titles:'Apply the usual request rules. Every approved title gets a marble.',
+    play:'Viewers type !play for one marble each.'
+  }[config.marblesMode];
+  for (const selector of ['#approval-setting','#media-setting','#limit-settings','#viewer-limit-help','#quick-eligibility-rules',
+    '#past-showings-setting','#years-group','#genre-group','#rewatch-group','#review-eligibility']) $(selector).hidden = names;
+  for (const selector of ['#ballot-mode-setting','#auto-publish-setting','#auto-publish-help','.wheel-setup','#poll-group','#review-polls','#review-finale'])
+    $(selector).hidden = marbles;
+  const autoPublishField = $('#auto-publish-setting').closest('.explained-field');
+  if (autoPublishField) autoPublishField.hidden = marbles;
+  for (const button of settingsReview.querySelectorAll('[data-settings-jump]')) {
+    button.hidden = !!document.getElementById(button.dataset.settingsJump).hidden;
+  }
+  const preparing = snapshot?.phase === 'idle';
+  if (preparing) {
+    const needsDink = !marbles || (!names && (Number(config.months) > 0 || config.maxShowings !== ''));
+    $('#start').hidden = needsDink && !snapshot.keys.dink;
+    $('#connect-dink').hidden = !needsDink || snapshot.keys.dink;
+    $('#key-warning').hidden = !needsDink || snapshot.keys.dink;
+    $('#host-movie').hidden = names || (marbles && !snapshot.keys.dink && needsDink) || snapshot.serverRevision !== serverRevision;
+  }
+  $('#host-intro').textContent = marbles
+    ? (names ? 'Collect chat signups and race them in Marbles on Stream.' : 'Review requests and race the approved titles in Marbles on Stream.')
+    : 'Collect suggestions from Destiny.gg and run the vote on DinkDonk.';
+  $('#start').textContent = names ? 'Open signups' : 'Start suggestions';
   $('#ballot-entries-help').textContent = config.ballotMode === 'people'
     ? 'Viewers enter with !rqchoice. The vote decides who gets to pick what to watch.'
-    : 'Approved titles go on the ballot. If a named choice wins, that viewer picks what to watch.';
-  $('#blind-booking-settings').hidden = config.ballotMode === 'people';
+    : 'Approved requests go on the ballot. Only the host can add a viewer’s Choice entry. If it wins, that viewer picks what to watch.';
+  $('#blind-booking-settings').hidden = marbles || config.ballotMode === 'people';
   $('#blind-clues').hidden = !config.blindBooking;
   $('#blind-booking-help').textContent = snapshot?.serverRevision !== serverRevision ? 'Restart the local server to enable Blind Booking.' :
     snapshot?.phase === 'paused' ? 'Ballot format locks when suggestions open. Prepare a new round to switch formats.' :
@@ -781,7 +847,7 @@ function updateSummary() {
     'Standard shows titles. Blind Booking shows clues and reveals the winning title at the end.';
   const mediaMode = snapshot?.phase === 'idle' ? config.mediaMode : snapshot?.rules.mediaMode ?? defaults.mediaMode;
   const needsTmdb = config.mediaMode !== 'movie' && !snapshot?.keys.tmdb;
-  $('#host-title').textContent = mediaMode === 'tv' ? 'TV requests' : mediaMode === 'mixed' ? 'Movie and TV requests' : 'Movie requests';
+  $('#host-title').textContent = names ? 'Marbles signups' : mediaMode === 'tv' ? 'TV requests' : mediaMode === 'mixed' ? 'Movie and TV requests' : 'Movie requests';
   $('#host-movie-label').textContent = mediaMode === 'tv' ? 'Add a TV show' : mediaMode === 'mixed' ? 'Add a title' : 'Add a movie';
   $('#host-movie-query').placeholder = mediaMode === 'movie' ? 'The Thing (1982)' : 'Breaking Bad (2008)';
   $('#media-help').hidden = config.mediaMode === 'movie';
@@ -794,7 +860,7 @@ function updateSummary() {
     ? `Each viewer can have up to ${config.perPerson} approved and ${Number(config.perPerson) + 2} total across approved and pending.`
     : 'Leave blank for unlimited suggestions per viewer.';
   const plan = $('#setup-publish-plan');
-  plan.hidden = !snapshot || config.ballotMode === 'people' || !['idle','paused'].includes(snapshot.phase) || !config.autoAt || !!snapshot.demo;
+  plan.hidden = !snapshot || marbles || config.ballotMode === 'people' || !['idle','paused'].includes(snapshot.phase) || !config.autoAt || !!snapshot.demo;
   plan.textContent = `Auto-publish at ${config.autoAt} approvals · ${publicationTarget({rules:config})}`;
   const wheelEnabled = config.wheelAfter !== 'off';
   const rankedFinal = config.wheelAfter === 'second';
@@ -842,7 +908,7 @@ function updateSummary() {
     'Set a rewatch gap to use this exception.';
   if (snapshot?.phase === 'paused') {
     $('#pause-help').textContent = 'Reopening rechecks rejected movies too. Newly eligible requests may exceed the per-viewer limit; host declines stay declined.' +
-      (config.autoAt && config.ballotMode !== 'people' ? ` At ${config.autoAt} approvals, reopening automatically opens the poll${!snapshot.demo && config.pollShared.broadcast ? ' and posts the link in DGG' : ''}.` : '');
+      (config.autoAt && !marbles && config.ballotMode !== 'people' ? ` At ${config.autoAt} approvals, reopening automatically opens the poll${!snapshot.demo && config.pollShared.broadcast ? ' and posts the link in DGG' : ''}.` : '');
   }
   const locked = snapshot && !['idle','complete','paused'].includes(snapshot.phase);
   const effective = locked ? snapshot.rules : config;
@@ -850,7 +916,7 @@ function updateSummary() {
   renderRoundRules($('#rule-summary'),effective,demo,true);
   $('#announcement').hidden = demo || !['idle','collecting'].includes(snapshot?.phase);
   const announcement = $('#announcement-text');
-  const text = announcementText(effective);
+  const text = announcementText(effective) + (effective.marblesMode === 'titles' ? '\nThe approved titles race in Marbles on Stream.' : '');
   if (announcement.textContent !== text) {
     announcement.textContent = text;
     $('#announcement-status').hidden = true;
@@ -876,17 +942,24 @@ $('#copy-announcement').addEventListener('click',async () => {
 });
 
 function renderQueue(state) {
-  const peopleOnly = state.rules.ballotMode === 'people';
+  const peopleOnly = usesNames(state.rules);
   const collecting = queueOpen(state);
-  const choices = state.choices ?? [];
+  const marbles = isMarbles(state.rules);
+  const choices = marbles ? (state.choices ?? []).map(choice => ({...choice,title:choice.id.slice(7)})) : state.choices ?? [];
   const choicePanel = $('#named-choices');
-  choicePanel.hidden = !collecting && !choices.length;
+  const titlesRace = state.rules.marblesMode === 'titles';
+  choicePanel.hidden = (titlesRace || !collecting) && !choices.length;
   if (choicePanel.hidden) choicePanel.open = false;
   $('#named-choice-count').textContent = choices.length ? `${choices.length} added` : '';
-  $('#named-choice-form').hidden = !collecting;
-  $('#named-choice-help').textContent = peopleOnly
+  $('#named-choice-form').hidden = titlesRace || !collecting;
+  $('#named-choice-label').textContent = marbles ? 'Race entrants' : peopleOnly ? 'Named choices' : 'Add a viewer’s Choice';
+  if (marbles && peopleOnly && collecting && choicePanel.dataset.signups !== state.phase) choicePanel.open = true;
+  choicePanel.dataset.signups = state.phase;
+  $('#named-choice-help').textContent = marbles ?
+    (peopleOnly ? 'Add a username here or open signups for ' + requestCommands(state.rules,true)[0].name + ' in DGG chat.' :
+      'These names were already added to this lineup.') : peopleOnly
     ? 'Add a username here, or have viewers type !rqchoice by itself in DGG chat. Publish the ballot when signups are ready.'
-    : 'Add a chat username as its own choice alongside approved titles.';
+    : 'Enter a username to add an option like Alex Choice. Only the host can add these entries in a title poll.';
   const unavailable = busy || !serverOnline;
   for (const control of $('#named-choice-form').elements) control.disabled = unavailable;
   const choiceList = $('#named-choice-list');
@@ -907,14 +980,14 @@ function renderQueue(state) {
       return row;
     }));
   }
-  $('#queue-title').textContent = peopleOnly ? 'People’s choices' : 'Request queue';
+  $('#queue-title').textContent = peopleOnly ? (marbles ? 'Race signups' : 'People’s choices') : 'Request queue';
   for (const selector of ['.filters','.queue-search','#rows']) $(selector).hidden = peopleOnly;
-  showConductorsChoice($('#host-choice-card'),state.includeConductorsChoice && (collecting || state.phase === 'paused'));
+  showConductorsChoice($('#host-choice-card'),state.includeConductorsChoice && (collecting || state.phase === 'paused'),marbles);
   if (peopleOnly) {
-    $('#shortlist-count').textContent = `${choices.length} named`;
+    $('#shortlist-count').textContent = `${choices.length} joined`;
     $('#empty').hidden = collecting || choices.length > 0;
-    $('#empty-title').textContent = 'No named choices yet';
-    $('#empty-text').textContent = 'Open suggestions to build the ballot.';
+    $('#empty-title').textContent = marbles ? 'No racers yet' : 'No named choices yet';
+    $('#empty-text').textContent = marbles ? 'Open signups to build the lineup.' : 'Open suggestions to build the ballot.';
     return;
   }
   const count = status => state.requests.filter(row => row.status === status).length;
@@ -1018,13 +1091,13 @@ function renderPolls(state) {
   const focus = $('#vote-focus');
   const latest = state.polls.at(-1);
   const active = votePhases.includes(state.phase) && latest && !latest.results;
-  const key = JSON.stringify([state.polls,state.winner,state.winners,state.phase,state.demo]);
+  const key = JSON.stringify([state.polls,state.winner,state.winners,state.phase,state.demo,isMarbles(state.rules)]);
   if (key === renderedPolls) {
     if (active) $('#host-poll-timer').textContent = pollTime(latest.endTime) === 'Closed' ? 'Counting votes…' : pollTime(latest.endTime);
     return;
   }
   renderedPolls = key;
-  focus.hidden = !active && state.phase !== 'complete';
+  focus.hidden = isMarbles(state.rules) || (!active && state.phase !== 'complete');
   focus.replaceChildren();
   if (!focus.hidden) {
     const copy = element('div','vote-focus-copy');
@@ -1118,9 +1191,22 @@ function demoPublicationText(poll) {
 function workflowStatus(state) {
   if (!serverOnline) return 'Local server disconnected. Actions are disabled until it reconnects.';
   if (busy) return ({resume:'Rechecking the queue and applying your rules…', 'add-demo':'Adding sample requests…',
+    'prepare-marbles':'Preparing the race lineup…',
+    'add-demo-five':'Adding samples from the demo bank…',
     'add-host-movie':'Looking up the movie…',
     publish:state.demo ? 'Starting the local demo poll…' : 'Publishing the approved shortlist…',
     'restore-defaults':'Restoring default settings…',keys:'Saving API connections…'})[currentAction] ?? 'Updating the round…';
+  if (isMarbles(state.rules)) {
+    if (state.phase === 'collecting') return usesNames(state.rules)
+      ? (state.demo ? 'Add demo racers or simulate !play. Prepare the race when the lineup is ready.' :
+        'Signups are open in DGG chat. Prepare the race when the lineup is ready.')
+      : 'Requests are open. Approved titles join the lineup until you prepare the race.';
+    if (state.phase === 'reviewing') return 'Entries are closed. Review the lineup and prepare the race when ready.';
+    if (state.phase === 'marbles') return state.race?.started
+      ? 'The Booth overlay is hidden. Edit the lineup or prepare a new round to show it again.'
+      : 'Copy or download the lineup, then run the race in Marbles on Stream.';
+    if (state.phase === 'idle') return 'Choose how to collect racers, then open entries or try a local demo.';
+  }
   if (state.phase === 'collecting') {
     if (state.rules.ballotMode === 'people') return 'Collect named choices here or with !rqchoice in DGG chat, then publish the ballot.';
     const count = state.requests.filter(item => item.status === 'approved').length;
@@ -1155,19 +1241,89 @@ function workflowStatus(state) {
     'publish-error':'Publication needs attention. Use the recovery controls below.'})[state.phase] ?? 'Preparing the next poll…';
 }
 
+const marblesLaunchForm = $('#marbles-launch-form');
+
+function renderMarblesHandoff(state) {
+  const panel = $('#marbles-handoff');
+  panel.hidden = !state.race;
+  if (!state.race) {
+    $('#marbles-copy-status').hidden = true;
+    $('#marbles-launch-settings').open = false;
+    return;
+  }
+  const started = state.race.started === true;
+  $('#marbles-handoff-title').textContent = started ? 'Marbles game started' : 'Marbles lineup ready';
+  const count = state.race.entries.length;
+  $('#marbles-lineup-count').textContent = count + (count === 1 ? ' entrant' : ' entrants');
+  $('#edit-racers').hidden = state.phase !== 'marbles';
+  const unavailable = busy || !serverOnline;
+  const markStarted = $('#marbles-started');
+  markStarted.hidden = state.phase !== 'marbles' || started;
+  markStarted.disabled = unavailable || state.serverRevision !== serverRevision;
+  $('#edit-racers').disabled = unavailable;
+  $('#copy-racers').disabled = unavailable;
+  const launcher = state.marblesLauncher;
+  const path = launcher?.exe ?? '';
+  $('#open-steam-marbles').hidden = !!path;
+  $('#open-custom-marbles').hidden = !path;
+  $('#open-custom-marbles').disabled = unavailable;
+  $('#marbles-launch-settings').hidden = !launcher?.custom;
+  $('#marbles-launch-mode').textContent = path ? 'Custom path' : 'Steam';
+  $('#reset-marbles-launcher').hidden = !path;
+  if (marblesLaunchForm.dataset.savedPath !== path) {
+    marblesLaunchForm.dataset.savedPath = path;
+    marblesLaunchForm.elements.path.value = path;
+  }
+  for (const control of marblesLaunchForm.elements) control.disabled = unavailable;
+}
+
+function marblesStatus(copy) {
+  const status = $('#marbles-copy-status');
+  status.textContent = copy;
+  status.hidden = !copy;
+}
+
+$('#copy-racers').addEventListener('click',async () => {
+  try {
+    await navigator.clipboard.writeText(snapshot.race.entries.map(entry => entry.raceName).join('\r\n'));
+    marblesStatus('Entrants copied. Click Paste in Marbles.');
+  } catch {
+    marblesStatus('Clipboard unavailable. Use Download CSV and import it in Marbles.');
+  }
+});
+$('#marbles-started').addEventListener('click',() => act({action:'marbles-started'}));
+$('#edit-racers').addEventListener('click',() => act({action:'reopen-marbles'}));
+marblesLaunchForm.addEventListener('submit',async event => {
+  event.preventDefault();
+  marblesStatus('');
+  if (await act({action:'save-marbles-launcher',path:marblesLaunchForm.elements.path.value})) {
+    marblesStatus('Executable path saved on this PC.');
+  }
+});
+$('#reset-marbles-launcher').addEventListener('click',async () => {
+  marblesStatus('');
+  if (await act({action:'save-marbles-launcher',path:''})) marblesStatus('Marbles will open through Steam.');
+});
+$('#open-custom-marbles').addEventListener('click',async () => {
+  marblesStatus('');
+  if (await act({action:'launch-marbles'})) marblesStatus('Opening Marbles on Stream…');
+});
+
 function render(state) {
   snapshot = state;
   const error = message || state.error;
   $('#notice').hidden = !error;
   $('#notice').textContent = error;
   $('#server-update').hidden = state.serverRevision === serverRevision;
-  $('#phase').textContent = state.demo ? 'Demo · ' + phases[state.phase] : phases[state.phase];
+  const phase = state.phase === 'collecting' && isMarbles(state.rules) && usesNames(state.rules)
+    ? 'Signups open' : phases[state.phase];
+  $('#phase').textContent = state.demo ? 'Demo · ' + phase : phase;
   $('#phase').dataset.phase = state.phase;
   $('#workflow-status').textContent = workflowStatus(state);
   $('#chat').textContent = !serverOnline ? 'Local server disconnected' : state.chat === 'connected' ? 'DGG connected' : state.chat === 'busy' ? 'DGG queue busy' : 'Connecting to DGG';
   $('#chat').dataset.online = serverOnline && state.chat === 'connected';
   if (editorPhase !== state.phase && state.phase === 'collecting') filter = 'pending';
-  const archive = ['complete','publish-error','wheel',...votePhases].includes(state.phase) || state.phase.startsWith('publishing');
+  const archive = ['complete','publish-error','wheel','marbles',...votePhases].includes(state.phase) || state.phase.startsWith('publishing');
   if (queueArchived !== archive) {
     $('#queue-disclosure').open = !archive;
     queueArchived = archive;
@@ -1176,6 +1332,7 @@ function render(state) {
   renderSetup(state);
   renderQueue(state);
   renderPolls(state);
+  renderMarblesHandoff(state);
   const matchup = headToHeadChoices(state);
   const matchupPanel = $('#head-to-head-controls');
   matchupPanel.hidden = state.serverRevision !== serverRevision || matchup.length !== 2;
@@ -1263,7 +1420,7 @@ rules.addEventListener('submit',async event => {
   event.preventDefault();
   if (!snapshot || !serverOnline || settingsReview.open) return;
   const action = snapshot.phase === 'paused' ? 'resume' : event.submitter?.id === 'start-demo' ? 'start-demo' : 'start';
-  if (action !== 'resume' && (snapshot.polls.length || snapshot.requests.some(row => action === 'start-demo' || !row.staged))) {
+  if (action !== 'resume' && (snapshot.race || snapshot.polls.length || snapshot.requests.some(row => action === 'start-demo' || !row.staged))) {
     if (!await confirmRoundAction('Start a new round?',action === 'start-demo'
       ? 'Starting a demo replaces the current queue and poll results.'
       : 'Starting suggestions clears previous requests and results. Movies added in setup carry over.','Start round')) return;
@@ -1289,6 +1446,12 @@ async function returnToSetup(action) {
 }
 $('#prepare-round').addEventListener('click', async () => {
   const {requests,polls} = snapshot;
+  if (isMarbles(snapshot.rules)) {
+    if (await confirmRoundAction('Prepare a new round?','Clear the race lineup, requests, and result. Your setup will be kept.','Clear round')) {
+      await returnToSetup('prepare-round');
+    }
+    return;
+  }
   const queueCount = `${requests.length} ${requests.length === 1 ? 'movie request' : 'movie requests'}`;
   const pollCount = `${polls.length} ${polls.length === 1 ? 'poll' : 'polls'}`;
   if (!await confirmRoundAction('Prepare a new round?',
@@ -1324,6 +1487,12 @@ apiKeysForm.addEventListener('submit',async event => {
   updateApiSaveButton();
 });
 $('#publish').addEventListener('click',async () => {
+  if (isMarbles(snapshot.rules)) {
+    const pending = snapshot.requests.filter(row => ['pending','looking'].includes(row.status)).length;
+    if (pending && !await confirmRoundAction('Prepare the race?',pending + ' unapproved requests will stay out of the lineup.','Prepare race')) return;
+    await act({action:'prepare-marbles'});
+    return;
+  }
   if (!snapshot.demo && !await confirmRoundAction('Publish the first poll?',
     `${$('#publish-readiness').textContent} ${publicationTarget(snapshot)}. Suggestions close when publication begins.`,'Publish first poll')) return;
   if (queueOpen(snapshot) && !$('#publish').disabled) act({action:'publish'});
@@ -1350,7 +1519,7 @@ wheelSoundToggle.addEventListener('change',enableWheelAudio);
 $('#stop').addEventListener('click',() => act({action:'close-suggestions'}));
 $('#reopen-suggestions').addEventListener('click',async () => {
   const {rules,requests,demo} = snapshot;
-  if (rules.ballotMode !== 'people' && rules.autoAt && requests.filter(row => row.status === 'approved').length >= rules.autoAt &&
+  if (!isMarbles(rules) && rules.ballotMode !== 'people' && rules.autoAt && requests.filter(row => row.status === 'approved').length >= rules.autoAt &&
       !await confirmRoundAction('Reopen suggestions?',`The approval target is already reached. Reopening automatically starts the ${demo ? 'demo poll' : 'poll'}${!demo && rules.pollShared.broadcast ? ' and posts the link in DGG' : ''}.`,'Reopen suggestions')) return;
   if (snapshot.phase === 'reviewing') act({action:'reopen-suggestions'});
 });
@@ -1370,13 +1539,12 @@ for (const button of document.querySelectorAll('[data-filter]')) {
 async function refresh() {
   if (!busy) {
     try {
-      const state = await request('/api/state');
+      const {value:state} = await readHostState();
       if (!busy) {
-        const key = JSON.stringify(state);
         const reconnecting = !serverOnline;
         serverOnline = true;
-        if (key !== lastState || !snapshot || reconnecting) {
-          lastState = key;
+        if (state !== lastPolledState || !snapshot || reconnecting) {
+          lastPolledState = state;
           render(state);
         } else {
           renderPolls(state);

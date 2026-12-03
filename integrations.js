@@ -193,6 +193,13 @@ export function integrations(credentials, fetcher = fetch) {
     },
     rating: id => dink('/api/rating/' + encodeURIComponent(id)),
     poll: id => dink('/api/poll/' + encodeURIComponent(id)),
+    checkRaceTitles: (mode, history) => {
+      checkTvAccess(mode);
+      return Promise.all([
+        ...(history ? [dink('/api/history',{type:mode === 'tv' ? 'tv' : 'movie',page:1})] : []),
+        credentials().tmdb ? tmdb('/configuration') : publicCatalog.check()
+      ]);
+    },
     check: (mode = 'movie') => {
       if (mode === 'people') return dink('/api/history',{type:'movie',page:1});
       checkTvAccess(mode);

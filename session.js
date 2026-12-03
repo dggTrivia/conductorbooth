@@ -1,12 +1,12 @@
 import {randomInt, randomUUID} from 'node:crypto';
 import {defaults, evaluate, finalists, mediaAllowed, pollDefaults, pollMediaId, sharedPollSettings, summarizeResults, validateMediaMode, validateRules} from './rules.js';
-import {demoBank, demoBookingClues, demoDefaults, demoOutcomes, demoResults, lookupDemo, sampleDemoHistory, sampleDemoRating, sampleDemoRelease, starterDemoCount} from './demo.js';
+import {availableDemoEntries, demoBank, demoBookingClues, demoDefaults, demoOutcomes, demoResults, lookupDemo, sampleDemoHistory, sampleDemoRating, sampleDemoRelease} from './demo.js';
 import {createBookings} from './blind-booking.js';
-import {blindClueSettings, brandName, conductorsChoice, headToHeadChoices, namedChoice, textChoice, wheelFinalistDefault, wheelWeight} from './public/shared.js';
+import {blindClueSettings, brandName, conductorsChoice, headToHeadChoices, isMarbles, namedChoice, usesNames, textChoice, wheelFinalistDefault, wheelWeight} from './public/shared.js';
 
 const pollPhases = ['first','runoff','tiebreak'];
 const publishingPhases = ['publishing','publishing-runoff','publishing-tiebreak'];
-const active = new Set(['collecting','reviewing','paused','publish-error','wheel',...pollPhases,...publishingPhases]);
+const active = new Set(['collecting','reviewing','paused','publish-error','wheel','marbles',...pollPhases,...publishingPhases]);
 const queueRuleKeys = ['mode','genres','excludedGenres','genreMatch','runtime','months','from','to','zone',
   'lowVotes','maxShowings','perPerson','yearFrom','yearTo','mediaMode'];
 
@@ -28,11 +28,19 @@ function limitWheelEntries(entries, limit) {
 export function createSession(api, saved, commit, now = Date.now) {
   let state = saved ?? {phase:'idle', rules:defaults, requests:[], polls:[]};
   let operation = Promise.resolve();
+  const lookupQueue = [];
+  let activeLookups = 0;
 
   function update(changes) {
     const next = {...state, ...changes};
     commit(next);
     state = next;
+  }
+  if (state.rules.marblesMode === 'choices' || state.nextRules?.marblesMode === 'choices') {
+    update({
+      rules:state.rules.marblesMode === 'choices' ? {...state.rules,marblesMode:'play'} : state.rules,
+      nextRules:state.nextRules?.marblesMode === 'choices' ? {...state.nextRules,marblesMode:'play'} : state.nextRules
+    });
   }
   if (Object.hasOwn(state.rules,'firstPollMax')) {
     const rules = {...state.rules};
@@ -48,7 +56,7 @@ export function createSession(api, saved, commit, now = Date.now) {
       ? {...item, status:'rejected', retryable:true, reason:'Lookup interrupted. Retry from the host page.'} : item)});
   }
   if (state.demo) {
-    const posters = new Map(demoBank('mixed').map(movie => [movie.id,movie.poster]));
+    const posters = new Map([...demoBank('movie'),...demoBank('tv')].map(movie => [movie.id,movie.poster]));
     const requests = state.requests.map(item => {
       const poster = posters.get(item.movie?.id);
       return poster && poster !== item.movie.poster ? {...item,movie:{...item.movie,poster}} : item;
@@ -61,8 +69,25 @@ export function createSession(api, saved, commit, now = Date.now) {
     operation = pending.catch(() => {});
     return pending;
   }
+  function drainLookups() {
+    while (activeLookups < 4 && lookupQueue.length) {
+      const run = lookupQueue.shift();
+      activeLookups++;
+      run().finally(() => {
+        activeLookups--;
+        drainLookups();
+      });
+    }
+  }
+
+  function queueLookup(task) {
+    return new Promise((done,fail) => {
+      lookupQueue.push(() => task().then(done,fail));
+      drainLookups();
+    });
+  }
   const approved = () => state.requests.filter(item => item.status === 'approved');
-  const peopleOnly = () => state.rules.ballotMode === 'people';
+  const peopleOnly = () => usesNames(state.rules);
   const firstBallot = () => [
     ...(peopleOnly() ? [] : approved().map(item => item.movie.id)),
     ...(state.choiceIds ?? [])
@@ -158,7 +183,7 @@ export function createSession(api, saved, commit, now = Date.now) {
   }
 
   async function maybePublish() {
-    if (state.phase === 'collecting' && !peopleOnly() && state.rules.autoAt && approved().length >= state.rules.autoAt) {
+    if (state.phase === 'collecting' && !isMarbles(state.rules) && !peopleOnly() && state.rules.autoAt && approved().length >= state.rules.autoAt) {
       await publish(firstBallot(), 0);
     }
   }
@@ -213,6 +238,7 @@ export function createSession(api, saved, commit, now = Date.now) {
       ...state.requests.filter(item => !['approved','rejected'].includes(item.status)),
       ...state.requests.filter(item => item.status === 'rejected')];
     for (let item of ordered) {
+      if (item.status === 'looking') continue;
       if (item.reason === 'Declined by host') continue;
       if (item.hostOverride && item.status === 'approved' && mediaAllowed(rules.mediaMode,item.movie)) {
         requests.set(item.id,item);
@@ -257,34 +283,65 @@ export function createSession(api, saved, commit, now = Date.now) {
     return state.requests.map(item => requests.get(item.id) ?? item);
   }
 
-  async function resolve(item, sample) {
-    const wrongCommand = requestMediaError(item,state.rules.mediaMode ?? defaults.mediaMode);
-    if (wrongCommand) {
-      replace({...item,status:'rejected',reason:wrongCommand,retryable:false});
-      return;
-    }
-    const mode = item.requestedMedia ?? state.rules.mediaMode;
+  async function inspectRequest(item, rules, demo, useSamples, sample) {
+    const wrongCommand = requestMediaError(item,rules.mediaMode ?? defaults.mediaMode);
+    if (wrongCommand) return {reason:wrongCommand,retryable:false};
+    const mode = item.requestedMedia ?? rules.mediaMode;
     let movie;
     try {
-      movie = state.demo ? structuredClone(sample ?? lookupDemo(item.query,mode,now())) : await api.lookup(item.query,mode);
+      movie = demo ? structuredClone(sample ?? lookupDemo(item.query,mode,now())) : await api.lookup(item.query,mode);
     } catch (error) {
-      replace({...item, status:'rejected', retryable:!error.input, reason:error.message});
-      return;
+      return {reason:error.message,retryable:!error.input};
     }
-    let reason;
+    if (!movie) return {reason:notFound(mode)};
+    movie = {...movie};
     try {
-      if (!movie) reason = notFound(mode);
-      else if (state.requests.some(row => row.id !== item.id && ['pending','approved'].includes(row.status) &&
-          row.movie?.id === movie.id)) reason = 'Already in the queue';
-      else reason = await checkMovie(movie,state.rules);
+      return {movie,reason:await checkMovie(movie,rules,demo,useSamples)};
     } catch (error) {
-      replace({...item, movie, status:'rejected', retryable:true, reason:error.message});
-      return;
+      return {movie,reason:error.message,retryable:true};
     }
-    const slot = !sample || !state.rules.autoAt || approved().length < state.rules.autoAt;
-    const status = reason ? 'rejected' : state.rules.mode === 'auto' && slot && !releaseReview(movie) ? 'approved' : 'pending';
-    replace({...item, movie, status, reason:reason ?? (releaseReview(movie) ? releaseReviewReason : null)});
-    if (!sample) await maybePublish();
+  }
+
+  async function finishRequest(item, {movie,reason,retryable = false}) {
+    if (movie && state.requests.some(row => row.id !== item.id && ['pending','approved'].includes(row.status) &&
+        row.movie?.id === movie.id)) {
+      reason = 'Already in the queue';
+      retryable = false;
+    }
+    if (!reason && !item.hostAdded && state.rules.mode === 'auto') reason = viewerLimit(item.user);
+    const status = reason ? 'rejected' : state.rules.mode === 'auto' && !releaseReview(movie) ? 'approved' : 'pending';
+    replace({...item,movie,status,retryable,reason:reason ?? (releaseReview(movie) ? releaseReviewReason : null)});
+    await maybePublish();
+  }
+
+  async function resolve(item, sample) {
+    await finishRequest(item,await inspectRequest(item,state.rules,state.demo,state.demoOptions?.sampleHistory,sample));
+  }
+
+  const currentRequest = item => state.requests.includes(item);
+  const canFinishRequest = () => reviewing() || state.phase === 'paused';
+
+  async function resolveOutsideQueue(item) {
+    if (!item) return;
+    await queueLookup(async () => {
+      while (currentRequest(item)) {
+        const {rules,demo,demoOptions} = state;
+        const useSamples = !!demoOptions?.sampleHistory;
+        const result = canFinishRequest() && !usesNames(rules) ? await inspectRequest(item,rules,demo,useSamples) : null;
+        const retry = await serial(async () => {
+          if (!currentRequest(item)) return false;
+          if (!canFinishRequest() || peopleOnly()) {
+            replace({...item,status:'rejected',retryable:true,reason:'Suggestions closed before the lookup finished.'});
+          } else if (!result || rules !== state.rules || useSamples !== !!state.demoOptions?.sampleHistory) {
+            return true;
+          } else {
+            await finishRequest(item,result);
+          }
+          return false;
+        });
+        if (!retry) return;
+      }
+    });
   }
 
   return {
@@ -299,9 +356,12 @@ export function createSession(api, saved, commit, now = Date.now) {
     start: (rules, demo = false) => serial(async () => {
       if (running()) throw new Error('Finish the current round first.');
       const clean = validateRules(rules);
-      if (!demo) await api.check(clean.ballotMode === 'people' ? 'people' : clean.mediaMode);
-      const requests = [];
       if (!demo) {
+        if (!isMarbles(clean)) await api.check(clean.ballotMode === 'people' ? 'people' : clean.mediaMode);
+        else if (!usesNames(clean)) await api.checkRaceTitles(clean.mediaMode, !!clean.months || clean.maxShowings != null);
+      }
+      const requests = [];
+      if (!demo && !usesNames(clean)) {
         for (const item of state.requests.filter(row => row.staged && ['approved','pending'].includes(row.status))) {
           const movie = {...item.movie};
           const approve = item.status === 'approved' || clean.mode === 'auto';
@@ -314,7 +374,7 @@ export function createSession(api, saved, commit, now = Date.now) {
         }
       }
       update({phase:'collecting',demo,demoOptions:demo ? {...demoDefaults} : null,rules:clean,requests,polls:[],publication:null,error:null,
-        startedAt:now(),winner:null,winners:[],includeConductorsChoice:false,choiceIds:[],wheel:null,nextRules:null});
+        startedAt:now(),winner:null,winners:[],includeConductorsChoice:false,choiceIds:[],wheel:null,race:null,nextRules:null});
       if (requests.length) await maybePublish();
     }),
     configureDemo: options => serial(async () => {
@@ -354,19 +414,26 @@ export function createSession(api, saved, commit, now = Date.now) {
     }),
     setConductorsChoice: enabled => serial(() => {
       if (!reviewing()) throw new Error('The ballot is locked.');
+      if (isMarbles(state.rules)) throw new Error('Conductor’s Choice is available for DinkDonk ballots.');
       update({includeConductorsChoice:enabled === true});
     }),
-    addChoice: (username, fromChat = false, startedAt, demoInput = false) => serial(() => {
-      if (!reviewing() || (fromChat && (state.phase !== 'collecting' || !!state.demo !== demoInput || !peopleOnly() || state.startedAt !== startedAt))) return;
+    addChoice: (username, fromChat = false, startedAt, demoInput = false, play = false, timestamp) => serial(() => {
+      const receivedAt = Number(timestamp);
+      const messageTime = receivedAt < 1e12 ? receivedAt * 1000 : receivedAt;
+      if (!reviewing() || (fromChat && (state.phase !== 'collecting' || !!state.demo !== demoInput || !peopleOnly() ||
+          (state.rules.marblesMode === 'play' && !play) ||
+          (!isMarbles(state.rules) && play) ||
+          state.startedAt !== startedAt || (messageTime && messageTime + (receivedAt < 1e12 ? 999 : 0) < startedAt)))) return;
+      if (state.rules.marblesMode === 'titles') throw new Error('Add a title from the request queue for this race.');
       const name = String(username ?? '').trim().replace(/^@/,'');
-      if (!/^[a-z0-9_][a-z0-9_-]{0,31}$/i.test(name) || name.toLowerCase() === 'conductors') {
+      if (!/^[a-z0-9_][a-z0-9_-]{0,31}$/i.test(name) || (!isMarbles(state.rules) && name.toLowerCase() === 'conductors')) {
         if (fromChat) return;
         throw new Error('Enter a chat username. Conductors Choice has its own button.');
       }
       const id = 'choice:' + name;
       const ids = state.choiceIds ?? [];
       if (ids.some(entry => entry.toLowerCase() === id.toLowerCase())) return;
-      if (ids.length >= 50) {
+      if (!state.demo && !isMarbles(state.rules) && ids.length >= 50) {
         if (fromChat) return;
         throw new Error('This ballot already has 50 named choices.');
       }
@@ -379,56 +446,54 @@ export function createSession(api, saved, commit, now = Date.now) {
     resume: rules => serial(async () => {
       if (state.phase !== 'paused') throw new Error('Pause suggestions before editing rules.');
       const clean = validateRules(rules);
+      if (clean.marblesMode !== (state.rules.marblesMode ?? 'off')) throw new Error('Prepare a new round to change the round format.');
       if (clean.blindBooking !== !!state.rules.blindBooking) throw new Error('Choose the ballot format before opening suggestions. Prepare a new round to change it.');
-      if (!state.demo && clean.ballotMode !== 'people' && clean.mediaMode !== 'movie' &&
+      if (!state.demo && clean.marblesMode === 'titles' &&
+          (clean.mediaMode !== state.rules.mediaMode || ((clean.months || clean.maxShowings != null) && !(state.rules.months || state.rules.maxShowings != null)))) {
+        await api.checkRaceTitles(clean.mediaMode, !!clean.months || clean.maxShowings != null);
+      } else if (!state.demo && !isMarbles(clean) && clean.ballotMode !== 'people' && clean.mediaMode !== 'movie' &&
           (clean.mediaMode !== (state.rules.mediaMode ?? defaults.mediaMode) || peopleOnly())) {
         await api.check(clean.mediaMode);
       }
       const changed = queueRuleKeys.some(key => JSON.stringify(clean[key]) !== JSON.stringify(state.rules[key] ?? defaults[key]));
-      const requests = changed && clean.ballotMode !== 'people' ? await recheckQueue(clean) : state.requests;
+      const requests = changed && !usesNames(clean) ? await recheckQueue(clean) : state.requests;
       update({phase:'collecting',rules:clean,requests,startedAt:now(),error:null});
       await maybePublish();
     }),
     prepareRound: () => serial(() => {
-      if (!['idle','complete','collecting','reviewing','paused'].includes(state.phase)) throw new Error('Finish voting or resolve publication before preparing a new round.');
+      if (!['idle','complete','collecting','reviewing','paused','marbles'].includes(state.phase)) throw new Error('Finish voting or resolve publication before preparing a new round.');
       update({phase:'idle',demo:false,demoOptions:null,requests:[],polls:[],winner:null,winners:[],publication:null,error:null,uncertain:false,startedAt:null,
-        includeConductorsChoice:false,choiceIds:[],wheel:null,rules:state.nextRules ?? state.rules,nextRules:null});
+        includeConductorsChoice:false,choiceIds:[],wheel:null,race:null,rules:state.nextRules ?? state.rules,nextRules:null});
     }),
     restoreDefaults: () => serial(async () => {
       if (!['idle','complete','paused'].includes(state.phase)) throw new Error('Pause suggestions before restoring defaults.');
-      const rules = state.phase === 'paused' && state.rules.blindBooking ? {...defaults,blindBooking:true} : defaults;
-      const requests = state.phase === 'paused' ? await recheckQueue(rules) : state.requests;
+      const rules = state.phase === 'paused'
+        ? {...defaults,marblesMode:state.rules.marblesMode ?? 'off',blindBooking:!!state.rules.blindBooking} : defaults;
+      const requests = state.phase === 'paused' && !usesNames(rules) ? await recheckQueue(rules) : state.requests;
       update(state.phase === 'complete' ? {nextRules:rules} : {rules,requests});
     }),
     stop: () => serial(() => {
       if (!state.demo) throw new Error('Only a demo can be ended with this action.');
-      update(state.demo ? {phase:'idle',demo:false,demoOptions:null,requests:[],polls:[],winner:null,winners:[],error:null,choiceIds:[],wheel:null} : {phase:'idle'});
+      update(state.demo ? {phase:'idle',demo:false,demoOptions:null,requests:[],polls:[],winner:null,winners:[],error:null,choiceIds:[],wheel:null,race:null} : {phase:'idle'});
     }),
-    addDemo: (extra = false) => serial(async () => {
+    addDemo: (count = 1) => serial(async () => {
       if (!state.demo || state.phase !== 'collecting') throw new Error('Start a demo round first.');
+      const batch = availableDemoEntries(state).slice(0,count);
       if (peopleOnly()) {
-        const sampleIds = ['choice:Demo_Alex','choice:Demo_Sam','choice:Demo_Jo','choice:Demo_Riley','choice:Demo_Max'];
-        const ids = state.choiceIds ?? [];
-        update({choiceIds:[...new Set([...ids,...sampleIds])].slice(0,50)});
+        if (batch.length) update({choiceIds:[...(state.choiceIds ?? []),...batch]});
         return;
       }
-      let added = 0;
-      const samples = demoBank(state.rules.mediaMode);
-      const bank = extra ? samples : samples.slice(0,starterDemoCount);
-      for (const [index,movie] of bank.entries()) {
-        if (state.phase !== 'collecting' || (extra && added === 5)) break;
-        const user = `Demo viewer ${index + 1}`;
-        if (state.requests.some(item => item.movie?.id === movie.id)) continue;
-        const item = {id:randomUUID(),user,query:movie.title,status:'looking',receivedAt:now()};
+      for (const movie of batch) {
+        if (state.phase !== 'collecting') break;
+        const item = {id:randomUUID(),user:'Demo viewer ' + (state.requests.length + 1),query:movie.title,
+          status:'looking',receivedAt:now()};
         update({requests:[...state.requests,item]});
         await resolve(item,movie);
-        added++;
       }
-      if (!extra) await maybePublish();
     }),
     addHostMovie: (query, enforceRules = true, draftRules, queue = false) => serial(async () => {
       const staged = state.phase === 'idle';
-      if ((staged ? draftRules?.ballotMode ?? state.rules.ballotMode : state.rules.ballotMode) === 'people') {
+      if (usesNames(staged ? draftRules ?? state.rules : state.rules)) {
         throw new Error('Use the named choices form for this ballot.');
       }
       if (!staged && !reviewing()) throw new Error('Open suggestions before adding a movie.');
@@ -464,7 +529,7 @@ export function createSession(api, saved, commit, now = Date.now) {
     suggest: ({user, query, timestamp, requestedMedia}, demoInput = false) => {
       if (state.phase !== 'collecting' || !!state.demo !== demoInput || peopleOnly()) return;
       const startedAt = state.startedAt;
-      return serial(async () => {
+      return serial(() => {
         const receivedAt = Number(timestamp);
         const messageTime = receivedAt < 1e12 ? receivedAt * 1000 : receivedAt;
         if (state.phase !== 'collecting' || !!state.demo !== demoInput || peopleOnly() || state.startedAt !== startedAt || (messageTime && messageTime < startedAt)) return;
@@ -475,8 +540,8 @@ export function createSession(api, saved, commit, now = Date.now) {
           item.reason = limitReason;
         }
         update({requests:[...state.requests, item]});
-        if (item.status === 'looking') await resolve(item);
-      });
+        if (item.status === 'looking') return item;
+      }).then(resolveOutsideQueue);
     },
     decide: (id, decision) => serial(async () => {
       if (state.phase === 'idle' && decision === 'reject' && state.requests.some(row => row.id === id && row.staged)) {
@@ -489,7 +554,9 @@ export function createSession(api, saved, commit, now = Date.now) {
       if (decision === 'retry' && item.retryable && item.status === 'rejected') {
         const limitReason = item.hostAdded ? null : requestLimit(item.user);
         if (limitReason) throw new Error(limitReason);
-        await resolve({...item, retryable:false});
+        const pending = {...item,status:'looking',reason:null,retryable:false};
+        replace(pending);
+        return pending;
       } else if (decision === 'approve' && item.status === 'pending') {
         const limitReason = item.hostAdded ? null : viewerLimit(item.user);
         if (limitReason) throw new Error(limitReason);
@@ -521,8 +588,51 @@ export function createSession(api, saved, commit, now = Date.now) {
       } else {
         throw new Error('That action is unavailable.');
       }
+    }).then(resolveOutsideQueue),
+    prepareMarbles: () => serial(async () => {
+      if (!isMarbles(state.rules) || !reviewing()) throw new Error('Open a Marbles round first.');
+      if (!state.demo && !peopleOnly()) {
+        const affected = [];
+        for (const item of approved()) {
+          if (item.hostOverride) continue;
+          const movie = {...item.movie};
+          const reason = await checkMovie(movie,state.rules);
+          if (reason || releaseReview(movie)) affected.push({...item,movie,
+            status:reason ? 'rejected' : 'pending',reason:reason ?? releaseReviewReason});
+        }
+        if (affected.length) {
+          const changed = new Map(affected.map(item => [item.id,item]));
+          update({requests:state.requests.map(item => changed.get(item.id) ?? item)});
+          throw new Error('The lineup changed during the final rules check. Review the affected requests and prepare again.');
+        }
+      }
+      const choices = (state.choiceIds ?? []).map(id => ({id,title:id.slice(7),custom:true}));
+      const titles = peopleOnly() ? [] : approved().map(row => row.movie);
+      const entries = [...titles,...choices,...(state.includeConductorsChoice ? [conductorsChoice] : [])];
+      if (!entries.length) throw new Error('Add at least one racer first.');
+      const used = new Set();
+      const roster = entries.map(entry => {
+        // Marbles expects one name per line without CSV delimiters.
+        const base = entry.title.replace(/,/g,'，').replace(/"/g,'”').replace(/[\r\n\t]/g,' ').trim();
+        const label = /^[=+\-@]/.test(base) ? '(' + base + ')' : base;
+        let name = label;
+        let suffix = 2;
+        while (used.has(name.toLowerCase())) name = label + ' (' + (entry.year ? entry.year + ' · ' : '') + suffix++ + ')';
+        used.add(name.toLowerCase());
+        return {...entry,raceName:name};
+      });
+      update({phase:'marbles',race:{entries:roster}});
+    }),
+    markMarblesStarted: () => serial(() => {
+      if (state.phase !== 'marbles' || !state.race) throw new Error('Prepare a Marbles lineup first.');
+      if (!state.race.started) update({race:{...state.race,started:true}});
+    }),
+    reopenMarbles: () => serial(() => {
+      if (state.phase !== 'marbles') throw new Error('Prepare a race first.');
+      update({phase:'reviewing',race:null});
     }),
     publish: (demoWheel = false) => serial(async () => {
+      if (isMarbles(state.rules)) throw new Error('Prepare the Marbles lineup from the host page.');
       if (demoWheel && !state.demo) throw new Error('The wheel demo requires a local demo round.');
       const ids = firstBallot();
       const minimum = ids.some(namedChoice) && state.includeConductorsChoice ? 1 : 2;
@@ -543,7 +653,7 @@ export function createSession(api, saved, commit, now = Date.now) {
       const target = entries.find((entry,index) => (ticket -= weights[index]) < 0) ?? entries.at(-1);
       const startedAt = now() + 1200;
       const eliminating = mode === 'elimination';
-      const endAt = startedAt + (eliminating ? 4700 : 6500);
+      const endAt = startedAt + (eliminating ? 4700 : 6500) + randomInt(5000,10001);
       update({wheel:{...state.wheel,startedAt,endAt,advanceAt:endAt + 1800,
         ...(eliminating ? {targetId:target.id} : {winnerId:target.id})}});
     }),
@@ -584,7 +694,7 @@ export function createSession(api, saved, commit, now = Date.now) {
             const entries = wheel.entries.filter(entry => entry.id !== eliminated.id);
             const next = {entries,mode:wheel.mode,unit:wheel.unit,lastEliminated:eliminated.title,lastEliminatedId:eliminated.id};
             if (entries.length > 1) update({wheel:next});
-            else update({phase:'complete',winner:entries[0].title,winners:entries,wheel:{...next,winnerId:entries[0].id}});
+            else update({phase:'complete',winner:entries[0].title,winners:entries,wheel:{...next,winnerId:entries[0].id,advanceAt:now()}});
             return;
           }
           const winner = wheel.entries.find(entry => entry.id === wheel.winnerId);
