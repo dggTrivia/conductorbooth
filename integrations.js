@@ -13,6 +13,10 @@ export function integrations(credentials, fetcher = fetch) {
     if (!response.ok) {
       const error = new Error(`${service} returned HTTP ${response.status}.`);
       error.status = response.status;
+      if (service === 'YouTube' && response.status === 403) {
+        const payload = await response.json().catch(() => null);
+        if (payload?.error?.errors?.some(item => ['quotaExceeded','dailyLimitExceeded','rateLimitExceeded'].includes(item.reason))) error.status = 429;
+      }
       throw error;
     }
     try {
@@ -180,7 +184,105 @@ export function integrations(credentials, fetcher = fetch) {
     return [...records.values()].sort((a,b) => b.watchedAt - a.watchedAt);
   }
 
+  async function tmdbTrailers(movie) {
+    if (!credentials().tmdb) return [];
+    const {type,tmdbId} = dinkMediaOption(movie.id);
+    const {results = []} = await tmdb(`/${type}/${tmdbId}/videos`);
+    const trailers = results.filter(video => video.site === 'YouTube' && video.type === 'Trailer' &&
+      /^[a-zA-Z0-9_-]{11}$/.test(video.key));
+    return trailers.sort((a,b) => Number(!!b.official) - Number(!!a.official))
+      .map(video => ({source:'tmdb',video:video.key,title:video.name}));
+  }
+
+  async function searchTrailers(movie,hd = true) {
+    const key = credentials().youtube;
+    const title = normalize(movie.title);
+    if (!key || !title) return [];
+    const url = new URL('/youtube/v3/search','https://youtube.googleapis.com');
+    url.search = new URLSearchParams({part:'snippet',type:'video',maxResults:'8',videoEmbeddable:'true',
+      ...(hd ? {videoDefinition:'high'} : {}),
+      q:[movie.title,movie.year,'official trailer',hd ? 'HD' : null].filter(Boolean).join(' ')});
+    const data = await request(url,'YouTube',{headers:{'x-goog-api-key':key}});
+    const year = String(movie.year ?? '');
+    const matches = (data.items ?? []).filter(item => /^[a-zA-Z0-9_-]{11}$/.test(item.id?.videoId))
+      .map(item => {
+        const text = normalize(item.snippet?.title?.replace(/&(?:amp|quot|apos|#39);/g, entity => entity === '&amp;' ? ' ' : ''));
+        return {id:item.id.videoId,title:item.snippet?.title,text,words:text.split(' ')};
+      })
+      .filter(({text,words}) => (' ' + text + ' ').includes(' ' + title + ' ') && words.includes('trailer') &&
+        !/\b(?:fan made|fanmade|concept|reaction|breakdown|explained|parody|fake)\b/.test(text))
+      .filter(({text}) => {
+        const years = text.replace(title,'').match(/\b(?:18|19|20)\d{2}\b/g);
+        return !year || !years || years.includes(year);
+      });
+    const rank = item => Number(item.words.includes(year)) * 2 + Number(item.words.includes('official'));
+    const ranked = matches.filter(item => rank(item) > 0).sort((a,b) => rank(b) - rank(a));
+    if (!ranked.length && hd) return searchTrailers(movie,false);
+    return ranked.map(item => ({source:'youtube',video:item.id,title:item.title,definition:hd ? 'hd' : null}));
+  }
+
+  function providerIssue(service,error) {
+    if (error.status === 429) return service + ' rate or quota limit reached.';
+    if ([400,401,403].includes(error.status)) return service + ' refused access. Check API connections.';
+    return service + ' could not complete the request.';
+  }
+
   return {lookup, history,
+    async testConnection(service) {
+      if (!credentials()[service]) throw new Error('Save a key before testing the connection.');
+      const checks = {
+        dink:() => dink('/api/history',{type:'movie',page:1}),
+        tmdb:() => tmdb('/configuration'),
+        youtube:() => request(new URL('https://youtube.googleapis.com/youtube/v3/videos?part=status&id=m8e-FF8MsqU'),
+          'YouTube',{headers:{'x-goog-api-key':credentials().youtube}})
+      };
+      try {
+        await checks[service]();
+      } catch (error) {
+        throw new Error(providerIssue({dink:'DinkDonk',tmdb:'TMDB',youtube:'YouTube'}[service],error));
+      }
+    },
+    async trailerSources(movie, issue = () => {}) {
+      const [tmdbOptions,youtubeOptions] = await Promise.all([
+        tmdbTrailers(movie).catch(error => { issue(providerIssue('TMDB',error)); return []; }),
+        searchTrailers(movie).catch(error => { issue(providerIssue('YouTube',error)); return []; })
+      ]);
+      const unique = new Map();
+      for (const option of [...youtubeOptions,...tmdbOptions]) {
+        const previous = unique.get(option.video);
+        if (previous) {
+          if (previous.source !== option.source) previous.alsoListedOn = option.source;
+        } else unique.set(option.video,option);
+      }
+      const options = [...unique.values()];
+      const key = credentials().youtube;
+      if (!key) return options;
+      const enriched = [];
+      for (let index = 0; index < options.length; index += 50) {
+        const batch = options.slice(index,index+50);
+        const url = new URL('/youtube/v3/videos','https://youtube.googleapis.com');
+        url.search = new URLSearchParams({part:'status,contentDetails,snippet',id:batch.map(option => option.video).join(',')});
+        const details = await request(url,'YouTube',{headers:{'x-goog-api-key':key}}).catch(error => {
+          issue(providerIssue('YouTube',error));
+          return null;
+        });
+        if (!details) {
+          enriched.push(...batch);
+          continue;
+        }
+        const byId = new Map((details.items ?? []).map(video => [video.id,video]));
+        for (const option of batch) {
+          const item = byId.get(option.video);
+          if (!item?.status?.embeddable) continue;
+          const duration = /^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/.exec(item.contentDetails?.duration);
+          const seconds = duration && Number(duration[1] ?? 0) * 3600 +
+            Number(duration[2] ?? 0) * 60 + Number(duration[3] ?? 0);
+          enriched.push({...option,title:item.snippet?.title ?? option.title,channel:item.snippet?.channelTitle,
+            definition:item.contentDetails?.definition ?? option.definition,durationSeconds:seconds || null});
+        }
+      }
+      return enriched;
+    },
     digitalRelease: async movie => {
       if (!credentials().tmdb) return {status:'unknown'};
       const data = await tmdb('/movie/' + movie.id + '/release_dates');

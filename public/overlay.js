@@ -1,14 +1,22 @@
 import {$, element, phases, pollTime, poster, renderResultRows, renderRoundRules, request, runoffReveal, statuses} from './shared.js';
 import {movieFrameRate, stateReader} from './shared.js';
-import {conductorsChoice, mediaModes, renderApprovalProgress, renderWeightedWheel, requestCommands, showConductorsChoice, usesNames} from './shared.js';
+import {conductorsChoice, createWheelAudio, mediaModes, renderApprovalProgress, renderWeightedWheel, requestCommands, sfb7UsesMainLayout, showConductorsChoice, usesNames} from './shared.js';
 
 const params = new URLSearchParams(location.search);
-const showcase = location.pathname === '/showcase/overlay';
+const sfb7Main = location.pathname === '/sfb7/requests';
+const showcase = location.pathname === '/showcase/overlay' || (sfb7Main && params.has('preview'));
 const readOverlayState = stateReader('/api/overlay');
 const ribbonRules = params.has('ribbon_rules');
 const style = params.get('style') || (ribbonRules ? 'ribbon' : null);
 const wheelOnly = style === 'wheel';
 const inlineWheel = params.get('wheel') === 'inline';
+const wheelSound = createWheelAudio(() => wheelOnly && !showcase && !params.has('preview') && !params.has('silent'));
+const enableWheelSound = $('#overlay-wheel-audio');
+enableWheelSound?.addEventListener('click',async () => {
+  await wheelSound.enable();
+  enableWheelSound.hidden = wheelSound.isPlaying();
+});
+if (wheelOnly) void wheelSound.enable();
 const alwaysOn = params.has('always_on');
 const staticMarbles = params.has('static_marbles');
 const wideGlass = style === 'wide_glass';
@@ -21,6 +29,7 @@ document.body.classList.toggle('overlay-ribbon-rules',ribbon && ribbonRules);
 document.body.classList.toggle('overlay-glass',style === 'glass' || wideGlass);
 document.body.classList.toggle('overlay-wide-glass',wideGlass);
 document.body.classList.toggle('overlay-wide',wide);
+document.body.classList.toggle('overlay-sfb7-main',sfb7Main);
 document.body.classList.toggle('overlay-expanded',style === 'expanded');
 document.body.classList.toggle('overlay-wheel-only',wheelOnly);
 const columns = $('.overlay-columns');
@@ -116,7 +125,7 @@ function fitVoting() {
     resultList.style.setProperty('--recap-poster-width',count <= 4 ? '64px' : count <= 6 ? '48px' : '32px');
   } else if (!results.hidden && !$('#voting-overlay').hidden) {
     const count = resultList.children.length;
-    const columns = count > 6 && results.clientWidth >= 480 ? 2 : 1;
+    const columns = !sfb7Main && count > 6 && results.clientWidth >= 480 ? 2 : 1;
     const height = Math.max(40,results.clientHeight - 90);
     const rowHeight = height / Math.max(1,Math.ceil(count / columns));
     resultList.style.setProperty('--result-columns',columns);
@@ -222,7 +231,8 @@ function renderRunoffFlow(reveal) {
 }
 
 function renderVoting(data) {
-  const roundName = index => data.polls[index]?.headToHead ? 'Head-to-head' : index === 1 && data.polls[index]?.type === 'ranked_choice' ? 'Ranked vote' : roundNames[index];
+  const roundName = index => sfb7Main && index > 0 ? ['','SFB7 final vote','SFB7 tiebreaker'][index] :
+    data.polls[index]?.headToHead ? 'Head-to-head' : index === 1 && data.polls[index]?.type === 'ranked_choice' ? 'Ranked vote' : roundNames[index];
   const poll = data.polls.at(-1);
   const ballotMovies = poll?.movies ?? poll?.ids.map(id => data.requests.find(item => String(item.movie?.id) === String(id))?.movie ?? {id,title:'Movie'}) ?? [];
   const complete = data.phase === 'complete';
@@ -240,7 +250,7 @@ function renderVoting(data) {
   const headToHeadBallot = !!activePoll && (poll.movies?.length ?? poll.ids?.length) === 2 && (poll.headToHead || index === 2);
   const showRecap = ribbon && !complete && now < recapUntil && !summary?.instantRunoff && !headToHeadBallot;
   const resultRound = data.polls.indexOf(finished);
-  const resultPageSize = ribbon ? Infinity : wide ? 12 : 8;
+  const resultPageSize = ribbon ? Infinity : wide && !sfb7Main ? 12 : 8;
   const resultAge = finished ? Math.max(0,now - (finished.closedAt ?? finished.endTime * 1000)) : 0;
   const blindCountdown = complete && blindRevealFrame(data.blindReveal,now,data.winners?.length || 1);
   const reveal = !(complete && data.blindReveal) && !data.wheel && runoffReveal(summary,resultAge,data.demo);
@@ -280,7 +290,8 @@ function renderVoting(data) {
   $('#vote-phase').textContent = [data.demo ? 'Demo' : '',blindCountdown ? 'Blind Booking reveal' : reveal ? roundName(resultRound) + ' reveal' : showRecap ? resultHeading :
     outcomeVisible ? winners.length > 1 ? 'Shared result' : winners.length ? 'Winner announced' : 'Voting complete' :
     data.phase === 'publish-error' ? 'Vote paused' : waiting ? 'Opening the vote…' : roundName(index)].filter(Boolean).join(' · ');
-  $('#vote-title').hidden = !!blindCountdown || !!reveal || showRecap || winners.length > 0 || (waiting && !poll);
+  $('#vote-title').hidden = !!blindCountdown || !!reveal || showRecap || winners.length > 0 || (waiting && !poll) ||
+    (sfb7Main && !!activePoll && poll.title?.toLowerCase() === roundName(index).toLowerCase());
   $('#vote-title').textContent = outcomeVisible ? 'No winner this round' : poll?.title ?? '';
   $('#runoff-update').hidden = !reveal;
   $('#runoff-step').textContent = reveal ? `Round ${reveal.round} of ${reveal.rounds} · ${reveal.heading}` : '';
@@ -333,6 +344,13 @@ function renderVoting(data) {
     }
     const info = element('div');
     info.append(element('strong',null,movie.title),element('span',null,movie.clue ?? movie.year ?? ''));
+    if (sfb7Main && data.sfb7) {
+      const id = String(movie.id);
+      const role = data.sfb7.chat?.some(choice => String(choice) === id) ? 'Chat finalist' :
+        String(data.sfb7.conductor) === id ? 'Conductor’s pick' :
+        data.sfb7.wildcards?.some(choice => String(choice) === id) ? 'Wildcard' : '';
+      if (role) info.append(element('small','vote-sfb7-role',role));
+    }
     const artwork = poster(movie);
     const image = artwork.querySelector('img');
     if (image) image.src = image.src.replace('image.tmdb.org/t/p/w92/','image.tmdb.org/t/p/w342/');
@@ -363,7 +381,8 @@ function renderVoting(data) {
     const details = [];
     if (finished.results.voters != null) details.push(`${finished.results.voters} voters`);
     if (summary.instantRunoff) details.push('Last recorded tally per movie');
-    if (round === 0 && finished.results.advanced.length) details.push(`${finished.results.advanced.length} advance`);
+    if (round === 0 && finished.results.advanced.length) details.push(sfb7Main
+      ? `${finished.results.advanced.length} chat picks` : `${finished.results.advanced.length} advance`);
     if (!finished.results.options.some(movie => movie.votes > 0)) details.push('No votes were cast');
     if (resultPages > 1) {
       details.push(`Results ${resultPage * resultPageSize + 1}–${resultPage * resultPageSize + options.length} of ${summary.options.length}`);
@@ -857,14 +876,21 @@ function updateWheelBackdrop(data) {
 
 function render(data) {
   updateMarbleArtwork(data);
-  if (wheelOnly || inlineWheel) renderWeightedWheel($('#overlay-wheel'),data);
+  if (wheelOnly || inlineWheel) renderWeightedWheel($('#overlay-wheel'),data,wheelOnly ? wheelSound : undefined);
+  if (enableWheelSound) enableWheelSound.hidden = !wheelOnly || showcase || params.has('preview') ||
+    params.has('silent') || data.phase !== 'wheel' || wheelSound.isPlaying();
   if (wheelOnly) {
     $('#overlay-wheel-standby').hidden = !!data.marbles?.started || !alwaysOn || !$('#overlay-wheel').hidden;
     return;
   }
-  const editing = data.phase === 'paused';
+  const trailerBreak = data.phase === 'trailers';
+  const editing = data.phase === 'paused' || trailerBreak;
   $('#editing-overlay').hidden = !editing;
   if (editing) {
+    const [title,detail] = $('#editing-overlay h1').querySelectorAll('span');
+    title.textContent = trailerBreak ? data.sfb7?.kind === 'runoff' ? 'Runoff trailer break' : 'SFB7 trailer break' : 'Pause your suggestions,';
+    detail.textContent = trailerBreak ? data.sfb7?.kind === 'runoff' ? 'Runoff starts after trailer review or playback' : 'Final vote after the trailers' : 'editing rules!';
+    $('#editing-overlay').classList.toggle('sfb7-break',trailerBreak);
     for (const selector of ['#standby','#overlay','#ribbon','#voting-overlay','#blind-booking-overlay','#marbles-overlay']) $(selector).hidden = true;
     ribbonMotion?.cancel();
     ribbonKey = '';
@@ -1019,9 +1045,13 @@ if (ribbon && ribbonRules) {
 reducedMotion.addEventListener('change',() => { if (ribbon && !$('#ribbon').hidden) showRibbon(); });
 document.fonts.ready.then(fitRequests);
 document.fonts.ready.then(fitVoting);
-async function refresh() {
+const showcaseStorageKey = 'booth-overlay-showcase';
+async function refreshFrame() {
   try {
-    const data = showcase ? await request('/api/showcase?' + (sessionStorage.getItem('booth-overlay-showcase') ?? '')) : (await readOverlayState()).value;
+    const query = showcase ? sessionStorage.getItem(showcaseStorageKey) ?? '' : null;
+    const data = showcase ? await request('/api/showcase?' + query) : (await readOverlayState()).value;
+    if (showcase && query !== (sessionStorage.getItem(showcaseStorageKey) ?? '')) return;
+    if (sfb7Main) document.body.hidden = !sfb7UsesMainLayout(data);
     render(data);
     alignMarbleArtwork();
     updateWheelBackdrop(data);
@@ -1032,6 +1062,12 @@ async function refresh() {
     updateWheelBackdrop({});
     for (const selector of ['#standby','#overlay','#ribbon','#voting-overlay','#overlay-wheel','#overlay-wheel-standby','#blind-booking-overlay','#editing-overlay','#marbles-overlay']) $(selector).hidden = true;
   }
+}
+if (showcase) window.addEventListener('storage',event => {
+  if (event.key === showcaseStorageKey) void refreshFrame();
+});
+async function refresh() {
+  await refreshFrame();
   setTimeout(refresh,1000);
 }
 refresh();

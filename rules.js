@@ -1,5 +1,7 @@
-import {blindClueSettings, conductorsChoice, defaults, marblesModes, mediaModes, namedChoice, pollDefaults, pollSharedDefaults, runoffCount, wheelModes} from './public/shared.js';
+import {blindClueSettings, conductorsChoice, defaults, isSfb7, marblesModes, mediaModes, namedChoice, peopleChoiceDefaults, pollDefaults, pollSharedDefaults, runoffCount, sfb7FirstVoteTypes, wheelModes} from './public/shared.js';
 export {defaults, pollDefaults, pollSharedDefaults};
+const ballotTypes = ['single_choice','multi_choice','ranked_choice','point_assignment','instant_runoff'];
+const wheelStages = ['off','first','second'];
 export const genres = ['Action','Adventure','Animation','Comedy','Crime','Documentary','Drama','Family','Fantasy','History','Horror','Kids','Music','Mystery','News','Reality','Romance','Science Fiction','Soap','Talk','TV Movie','Thriller','War','Western'];
 export const mediaId = (type,id) => type === 'tv' ? 'tv:' + id : id;
 export function dinkMediaOption(id) {
@@ -34,10 +36,13 @@ export function validateRules(input) {
   const mediaMode = validateMediaMode(input.mediaMode);
   const marblesMode = input.marblesMode === 'choices' ? 'play' : input.marblesMode ?? defaults.marblesMode;
   if (!Object.hasOwn(marblesModes,marblesMode)) throw new Error('Choose how to run the round.');
-  const ballotMode = input.ballotMode ?? defaults.ballotMode;
-  const wheelAfter = input.wheelAfter ?? defaults.wheelAfter;
+  const sfb7 = isSfb7({marblesMode});
+  const sfb7Wildcards = number('sfb7Wildcards',1,2) ?? defaults.sfb7Wildcards;
+  const ballotMode = sfb7 ? 'movies' : input.ballotMode ?? defaults.ballotMode;
+  const peopleChoice = marblesMode === 'off' && ballotMode === 'people';
+  const wheelAfter = sfb7 ? 'off' : input.wheelAfter ?? (peopleChoice ? peopleChoiceDefaults.wheelAfter : defaults.wheelAfter);
   const wheelMode = input.wheelMode ?? defaults.wheelMode;
-  if (!['movies','people'].includes(ballotMode) || !['off','first','second'].includes(wheelAfter) || !Object.hasOwn(wheelModes,wheelMode)) {
+  if (!['movies','people'].includes(ballotMode) || !wheelStages.includes(wheelAfter) || !Object.hasOwn(wheelModes,wheelMode)) {
     throw new Error('Choose a valid ballot and wheel mode.');
   }
   if (!['manual', 'auto'].includes(mode) || !['any', 'all'].includes(genreMatch)) {
@@ -62,8 +67,16 @@ export function validateRules(input) {
   const yearFrom = number('yearFrom', 1800, 2199);
   const yearTo = number('yearTo', 1800, 2199);
   if (yearFrom && yearTo && yearFrom > yearTo) throw new Error('The earliest release year must come first.');
-  const autoAt = number('autoAt', 2, Number.MAX_SAFE_INTEGER);
+  const autoAt = number('autoAt', sfb7 ? 3 + sfb7Wildcards : 2, Number.MAX_SAFE_INTEGER);
   const runoffSize = number('runoffSize', 2, Number.MAX_SAFE_INTEGER);
+  const runoffTrailers = input.runoffTrailers ?? 'off';
+  if (!['off','before','during'].includes(runoffTrailers)) throw new Error('Choose when to play runoff trailers.');
+  const {sfb7AutoTiebreak = null,sfb7FirstVoteType = null} = input;
+  const sfb7MaxOptions = number('sfb7MaxOptions',1,6);
+  if (sfb7AutoTiebreak !== null && typeof sfb7AutoTiebreak !== 'boolean' ||
+      sfb7FirstVoteType !== null && !sfb7FirstVoteTypes.includes(sfb7FirstVoteType)) {
+    throw new Error('Choose valid SFB7 voting settings.');
+  }
   const margin = input.tiebreakMargin ?? defaults.tiebreakMargin;
   const autoTiebreak = input.autoTiebreak ?? defaults.autoTiebreak;
   const tiebreakMargin = typeof margin === 'number' || typeof margin === 'string' ? Number(margin) : NaN;
@@ -75,17 +88,21 @@ export function validateRules(input) {
       typeof pollShared.broadcast !== 'boolean' || typeof pollShared.randomize !== 'boolean') {
     throw new Error('Choose valid shared poll settings.');
   }
-  return {mode, mediaMode, ballotMode, marblesMode, wheelAfter, wheelMode, wheelSize:number('wheelSize',2,Number.MAX_SAFE_INTEGER),
-    blindBooking:ballotMode === 'movies' && input.blindBooking === true, blindClues:blindClueSettings(input),
+  const previous = peopleChoice ? input.peopleChoicePrevious : null;
+  const peopleChoicePrevious = wheelStages.includes(previous?.wheelAfter) && ballotTypes.includes(previous?.firstVoteType)
+    ? {wheelAfter:previous.wheelAfter,firstVoteType:previous.firstVoteType} : null;
+  return {mode, mediaMode, ballotMode, marblesMode, sfb7Wildcards, wheelAfter, wheelMode, peopleChoicePrevious, wheelSize:number('wheelSize',2,Number.MAX_SAFE_INTEGER),
+    peopleWheelSize:number('peopleWheelSize',2,50),
+    blindBooking:!sfb7 && ballotMode === 'movies' && input.blindBooking === true, blindClues:blindClueSettings(input),
     genreMatch, genres: [...new Set(input.genres)], excludedGenres:[...new Set(excludedGenres)],
     from, to, zone, yearFrom, yearTo, pollShared,
     runtime: number('runtime', 1, 10000), months: number('months', 1, 1200),
     lowVotes: number('lowVotes', 0, 100000), maxShowings: number('maxShowings', 0, 100000),
     perPerson: number('perPerson', 1, 1000),
-    autoAt, runoffSize, autoTiebreak, tiebreakMargin, pollSettings:pollDefaults.map((preset,index) => {
+    autoAt, runoffSize, runoffTrailers, autoTiebreak, tiebreakMargin, sfb7AutoTiebreak, sfb7FirstVoteType, sfb7MaxOptions, pollSettings:pollDefaults.map((preset,index) => {
       const config = {...preset,...input.pollSettings?.[index]};
       const title = String(config.title ?? '').trim().slice(0,150);
-      if (!['single_choice','multi_choice','ranked_choice','point_assignment','instant_runoff'].includes(config.type)) {
+      if (!ballotTypes.includes(config.type)) {
         throw new Error('Choose a valid poll type.');
       }
       function integer(value,min,max,label) {

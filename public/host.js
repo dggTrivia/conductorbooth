@@ -1,58 +1,16 @@
 import {$, defaults, element, phases, pollTime, poster, releaseRange, renderResultRows, renderRoundRules, request, runoffCount, runoffTally, serverRevision, statuses} from './shared.js';
 import {stateReader} from './shared.js';
-import {blindClueSettings, conductorsChoice, headToHeadChoices, isMarbles, mediaModes, renderApprovalProgress, renderWeightedWheel, requestCommands, showConductorsChoice, usesNames, wheelFinalistDefault, wheelModes} from './shared.js';
+import {activeTrailerRound, allowsRunoffTrailers, blindClueSettings, conductorsChoice, createWheelAudio, headToHeadChoices, isMarbles, isSfb7, mediaModes, peopleChoiceDefaults, renderApprovalProgress, renderWeightedWheel, requestCommands, sfb7ExactTiebreak, sfb7FirstVoteType, sfb7FirstVoteTypes, sfb7TrailerId, runoffTrailerMinutes, showConductorsChoice, usesNames, wheelFinalistDefault, wheelModes} from './shared.js';
 
 const wheelSoundToggle = $('#wheel-sound');
-let wheelAudio;
-const wheelSound = {
-  click() {
-    const at = wheelAudio?.currentTime ?? 0;
-    wheelTone('triangle',740,240,at,.028,.075);
-    wheelTone('sine',1900,1150,at,.013,.029);
-  },
-  land(eliminated) {
-    const at = wheelAudio?.currentTime ?? 0;
-    wheelTone('triangle',210,90,at,.13,.13);
-    if (eliminated) {
-      wheelTone('triangle',370,195,at + .045,.21,.08);
-      return;
-    }
-    for (const [index,note] of [523.25,659.25,783.99,1046.5].entries()) {
-      wheelTone('sine',note,note,at + .035 + index * .065,.34 - index * .035,.072);
-    }
-  }
-};
-function wheelTone(type,startHz,endHz,at,duration,volume) {
-  if (!wheelSoundToggle.checked || wheelAudio?.state !== 'running') return;
-  const voice = wheelAudio.createOscillator();
-  const envelope = wheelAudio.createGain();
-  voice.type = type;
-  voice.frequency.setValueAtTime(startHz,at);
-  voice.frequency.exponentialRampToValueAtTime(endHz,at + duration);
-  envelope.gain.setValueAtTime(.0001,at);
-  envelope.gain.exponentialRampToValueAtTime(volume,at + .004);
-  envelope.gain.exponentialRampToValueAtTime(.0001,at + duration);
-  voice.connect(envelope).connect(wheelAudio.destination);
-  voice.onended = () => { voice.disconnect(); envelope.disconnect(); };
-  voice.start(at);
-  voice.stop(at + duration);
-}
-function enableWheelAudio() {
-  if (!wheelSoundToggle.checked || !window.AudioContext) return;
-  try {
-    wheelAudio ??= new AudioContext();
-    wheelAudio.resume().catch(() => {});
-  } catch {
-    // Audio may be unavailable in an embedded browser. The spin can still run.
-  }
-}
+const wheelSound = createWheelAudio(() => wheelSoundToggle.checked);
+const enableWheelAudio = wheelSound.enable;
 
 const rules = $('#rules');
 const settingsReview = $('#settings-review');
 const hostRoundFlow = $('#host-round-flow');
-const flowDiagrams = document.querySelectorAll('[data-round-flow]');
 try {
-  hostRoundFlow.open = localStorage.getItem('host-round-flow') !== 'collapsed';
+  hostRoundFlow.open = localStorage.getItem('host-round-flow') === 'expanded';
 } catch {
   // The disclosure works for this page even when browser storage is unavailable.
 }
@@ -62,16 +20,7 @@ hostRoundFlow.addEventListener('toggle',() => {
   } catch {}
 });
 let reviewPlacements = [];
-let reviewDetails = new Map();
-const wheelSetupToggle = $('#wheel-setup-toggle');
-const wheelSetupFields = $('#wheel-setup-fields');
 const blindClueControls = [...$('#blind-clues').querySelectorAll('[data-blind-clue]')];
-function showWheelSetup(open) {
-  wheelSetupFields.hidden = !open;
-  wheelSetupToggle.setAttribute('aria-expanded',String(open));
-}
-wheelSetupToggle.addEventListener('click',() => showWheelSetup(wheelSetupFields.hidden));
-wheelSetupFields.addEventListener('invalid',() => showWheelSetup(true),true);
 const viewerLimitForm = $('#viewer-limit-form');
 const demoSettingsForm = $('#demo-settings-form');
 const demoChatForm = $('#demo-chat-form');
@@ -91,6 +40,8 @@ let editorPhase = '';
 let renderedPolls = '';
 let queueArchived = false;
 let savedDraft = null;
+let displayedServerRules;
+let peopleChoicePrevious = null;
 let setupSaveTimer;
 let setupSaving;
 let setupSaveStatus = '';
@@ -142,7 +93,6 @@ function explain(control, description, label = control.labels[0]) {
 }
 
 for (const [selector, description] of Object.entries({
-  '#mode':'Choose whether eligible requests need your approval or are approved automatically.',
   '[name="runtime"]':'Reject films longer than this many minutes.',
   '[name="months"]':'Reject films shown within this many months unless an exception applies.',
   '#lowVotes':'A recent showing with this many watched votes or fewer in its completed rating poll can pass the rewatch check.',
@@ -168,18 +118,122 @@ const apiKeysForm = $('#keys');
 const apiFeedback = $('#api-feedback');
 
 function updateApiSaveButton() {
-  const {dink,tmdb} = apiKeysForm.elements;
-  $('#save-api-keys').disabled = dink.disabled || ![dink,tmdb].some(input => input.value.trim());
+  const {dink,tmdb,youtube} = apiKeysForm.elements;
+  for (const button of apiKeysForm.querySelectorAll('[data-test-key]')) {
+    button.disabled = !snapshot?.keys[button.dataset.testKey] || !serverOnline || busy ||
+      !!apiKeysForm.elements[button.dataset.testKey].value.trim();
+  }
+  $('#save-api-keys').disabled = ![dink,tmdb,youtube].some(input => !input.disabled && input.value.trim());
 }
 
-function openApiSettings() {
+function openApiSettings(event) {
   overlayMenu.open = false;
   apiFeedback.hidden = true;
   apiDialog.showModal();
-  if (!snapshot?.keys.dink) apiKeysForm.elements.dink.focus();
+  const opener = event?.currentTarget;
+  const target = opener?.matches('[data-open-trailer-api],#setup-api-link') ? 'tmdb' : $('#key-warning').dataset.missingKey;
+  if (target && !apiKeysForm.elements[target].disabled) apiKeysForm.elements[target].focus();
+}
+
+function updateApiConnections(state, config) {
+  const names = usesNames(config);
+  const marbles = isMarbles(config);
+  const required = {
+    dink:!marbles || (!names && (Number(config.months) > 0 || ![null,'',undefined].includes(config.maxShowings))),
+    tmdb:!names && ['tv','mixed'].includes(config.mediaMode),
+    youtube:false
+  };
+  const labels = {dink:'DinkDonk',tmdb:'TMDB',youtube:'YouTube'};
+  const missing = Object.keys(required).filter(name => required[name] && !state.keys[name]);
+  const next = missing[0];
+  const warning = $('#key-warning');
+  warning.hidden = !next;
+  warning.dataset.missingKey = next ?? '';
+  warning.textContent = next ? `${labels[next]} key needed` : '';
+  const summary = $('#api-round-status');
+  const status = missing.length ? `Add ${missing.map(name => labels[name]).join(' and ')} for this setup. You can still try a demo.` :
+    Object.values(required).some(Boolean) ? 'All keys required for this setup are configured.' : 'This Marbles setup can run without API keys.';
+  if (summary.textContent !== status) summary.textContent = status;
+  summary.hidden = false;
+  summary.dataset.missing = String(missing.length > 0);
+  const canEdit = state.resultsError || ['idle','complete','publish-error'].includes(state.phase);
+  const locked = $('#api-locked');
+  locked.hidden = canEdit && serverOnline;
+  locked.textContent = serverOnline ? 'API keys can be changed after this round ends.' : 'Reconnect to the local app to save keys.';
+  for (const [name,label] of Object.entries(labels)) {
+    const input = apiKeysForm.elements[name];
+    const badge = $(`#${name}-key-status`);
+    const configured = state.keys[name];
+    const supported = Object.hasOwn(state.keys,name);
+    const source = state.keySources?.[name];
+    const verification = state.keyChecks?.[name];
+    const check = apiKeysForm.querySelector(`[data-test-key="${name}"]`);
+    check.disabled = !configured || !serverOnline || busy || !!input.value.trim();
+    const issue = $(`#${name}-connection-issue`);
+    issue.hidden = !verification?.message;
+    issue.textContent = verification?.message ?? '';
+    badge.textContent = !supported ? 'Restart to enable' : configured
+      ? verification?.verified ? 'Verified' : verification ? 'Needs attention' : source === 'saved' ? 'Saved locally' : source === 'environment' ? 'From environment' : 'Configured'
+      : required[name] ? 'Missing · required' : 'Missing · optional';
+    badge.dataset.status = !supported ? 'unavailable' : configured ? verification?.verified ? 'configured' : verification ? 'required' : 'optional' : required[name] ? 'required' : 'optional';
+    input.disabled = !supported || !canEdit || !serverOnline || busy;
+    input.placeholder = configured ? 'Paste a new key to replace it' : `Paste your ${label} ${name === 'tmdb' ? 'token or key' : 'key'}`;
+  }
+  $('#dink-key-card').dataset.required = String(required.dink && !state.keys.dink);
+  $('#api-app-version').textContent = state.appVersion ? `Version ${state.appVersion}` : '';
+  updateApiSaveButton();
+  const preparing = state.phase === 'idle';
+  $('#start').hidden = !preparing || !!next;
+  const connect = $('#connect-required-key');
+  connect.hidden = !preparing || !next;
+  connect.textContent = next ? `Add ${labels[next]} key` : '';
+  const trailerLookup = isSfb7(config) || (allowsRunoffTrailers(config) && ['before','during'].includes(config.runoffTrailers));
+  const missingTrailers = trailerLookup && !state.keys.tmdb && !state.keys.youtube;
+  const limitations = [
+    missingTrailers && 'Automatic trailer lookup needs a TMDB or YouTube key. You can paste trailer links.',
+    config.blindBooking && !state.keys.tmdb && 'Blind Booking has fewer clues without TMDB.',
+    !names && config.mediaMode !== 'tv' && config.mode === 'auto' && !state.keys.tmdb &&
+      'Without TMDB, auto-approval rejects recent movies whose US digital release can’t be verified.'
+  ].filter(Boolean).join(' ');
+  const requirements = [
+    required.dink && !state.keys.dink && (marbles ? 'a DinkDonk key for watch-history rules' : 'a DinkDonk key for live polls'),
+    required.tmdb && !state.keys.tmdb && 'a TMDB key or token for TV requests'
+  ].filter(Boolean);
+  const readiness = $('#setup-api-readiness');
+  readiness.hidden = !preparing || !requirements.length && !limitations;
+  readiness.dataset.blocked = String(requirements.length > 0);
+  const blocking = $('#setup-api-blocking');
+  const blockingText = requirements.length ? `Add ${requirements.join(' and ')} before starting live. You can still try a demo.` : '';
+  if (blocking.textContent !== blockingText) blocking.textContent = blockingText;
+  blocking.hidden = !blockingText;
+  const featureNote = $('#setup-api-limitations');
+  if (featureNote.textContent !== limitations) featureNote.textContent = limitations;
+  featureNote.hidden = !limitations;
+  $('#setup-api-link').hidden = !!next || !limitations;
+  const pausedLive = state.phase === 'paused' && !state.demo;
+  const pausedNote = $('#settings-api-warning');
+  const pausedText = requirements.length
+    ? `This draft needs ${requirements.join(' and ')}. Choose settings that use your configured keys or prepare a new round to add a key.`
+    : limitations;
+  if (pausedNote.textContent !== pausedText) pausedNote.textContent = pausedText;
+  pausedNote.hidden = !pausedLive || !pausedText;
+  if (state.phase === 'paused') {
+    const blocked = pausedLive && requirements.length > 0;
+    $('#resume').disabled = busy || !serverOnline || blocked;
+    $('#apply-settings-review').disabled = busy || !serverOnline || blocked;
+  }
+  const trailerSources = [state.keys.tmdb && 'TMDB',state.keys.youtube && 'YouTube'].filter(Boolean);
+  for (const note of document.querySelectorAll('[data-trailer-api-note]')) {
+    note.textContent = trailerSources.length ? `Automatic trailer lookup uses ${trailerSources.join(' and ')}.` :
+      'Add a TMDB or YouTube key for automatic trailer lookup, or paste a YouTube link during trailer review.';
+  }
+  for (const button of rules.querySelectorAll('[data-open-trailer-api]')) button.hidden = trailerSources.length > 0;
+  return required;
 }
 
 $('#open-api-settings').addEventListener('click',openApiSettings);
+$('#setup-api-link').addEventListener('click',openApiSettings);
+for (const button of rules.querySelectorAll('[data-open-trailer-api]')) button.addEventListener('click',openApiSettings);
 $('#close-api-settings').addEventListener('click',() => apiDialog.close());
 apiDialog.addEventListener('close',() => {
   apiKeysForm.reset();
@@ -194,6 +248,7 @@ const overlayWheelStandby = $('#overlay-wheel-standby');
 const overlayStaticMarbles = $('#overlay-static-marbles');
 function overlayUrl(path) {
   const url = new URL(path,location.origin);
+  if (url.pathname !== '/overlay') return url.href;
   const wheel = url.searchParams.get('style') === 'wheel';
   const standby = wheel ? overlayWheelStandby : overlayStandby;
   if (standby.checked) url.searchParams.set('always_on','');
@@ -202,7 +257,9 @@ function overlayUrl(path) {
 }
 function updateOverlayLinks() {
   for (const button of overlayMenu.querySelectorAll('[data-copy]')) {
-    button.previousElementSibling.href = overlayUrl(button.dataset.copy);
+    const url = new URL(overlayUrl(button.dataset.copy));
+    url.searchParams.set('preview','');
+    button.previousElementSibling.href = url.href;
   }
 }
 for (const option of [overlayStandby,overlayWheelStandby,overlayStaticMarbles]) {
@@ -265,18 +322,22 @@ function setupPollFields(settings) {
   const tiebreakSettings = $('#tiebreak-settings');
   pollFields.replaceChildren();
   for (const [index, config] of settings.entries()) {
-    const panel = element('details','poll-fields');
+    const panel = element('section','poll-fields');
     panel.dataset.poll = index;
-    panel.open = settingsReview.open;
-    const heading = element('summary',null,['First poll','Runoff','Tiebreaker'][index]);
-    if (settingsReview.open) heading.tabIndex = -1;
+    const heading = element('h4',null,['First poll','Runoff','Tiebreaker'][index]);
     panel.append(heading);
-    if (index === 1) panel.append(runoffSpots);
+    if (index === 1) {
+      const spotsSlot = element('div');
+      spotsSlot.id = 'runoff-spots-slot';
+      spotsSlot.append(runoffSpots);
+      panel.append(spotsSlot);
+    }
     if (index === 2) panel.append(tiebreakSettings);
-    function field(label, name, options, description) {
+    function field(label, name, options, description, standalone = false) {
       const wrapper = element('label');
       const control = element(options.choices ? 'select' : 'input');
-      control.dataset.field = name;
+      if (standalone) control.name = name;
+      else control.dataset.field = name;
       if (options.choices) {
         for (const [value,title] of Object.entries(options.choices)) {
           const option = element('option',null,title);
@@ -309,7 +370,17 @@ function setupPollFields(settings) {
     }
     type.addEventListener('input',toggle);
     toggle();
-    if (index === 2) panel.append(element('p','help','A manual 1v1 uses single choice and this poll’s title and duration.'));
+    if (index === 0) {
+      field('SFB7 voting type','sfb7FirstVoteType',{choices:Object.fromEntries(sfb7FirstVoteTypes.map(value => [value,pollTypes[value]]))},
+        'SFB7 advances the top two titles from a single-choice or multi-choice vote.',true);
+      field('SFB7 maximum choices per voter','sfb7MaxOptions',{type:'number',min:1,max:6},
+        'Limit how many titles a viewer can select on the SFB7 first ballot.',true);
+    }
+    if (index === 2) {
+      const help = element('p','help');
+      help.id = 'tiebreak-method-help';
+      panel.append(help);
+    }
     pollFields.append(panel);
   }
 }
@@ -317,16 +388,12 @@ function setupPollFields(settings) {
 function renderSetup(state) {
   const editable = ['idle','complete','paused'].includes(state.phase);
   const marbles = isMarbles(state.rules);
-  const unavailable = busy || !serverOnline;
+  const unavailable = busy || !serverOnline || state.serverRevision !== serverRevision;
   const peopleOnly = usesNames(state.rules);
   const canReview = queueOpen(state);
   const paused = state.phase === 'paused';
   const filling = !setupFilled;
-  if (editorPhase !== state.phase) {
-    $('#rule-editor').open = false;
-    editorPhase = state.phase;
-  }
-  $('#rule-editor-label').textContent = editable ? 'Advanced settings' : 'View advanced settings';
+  editorPhase = state.phase;
   $('#quick-settings').hidden = !editable && !settingsReview.open;
   $('#review-all-settings').disabled = !serverOnline;
   $('#review-pause').hidden = !canReview;
@@ -351,17 +418,23 @@ function renderSetup(state) {
         else control.value = value ?? '';
       }
     }
-    $('#marbles-mode').value = initialRules.marblesMode === 'choices' ? 'play' : initialRules.marblesMode ?? 'off';
+    rules.elements.marblesMode.value = initialRules.marblesMode === 'choices' ? 'play' : initialRules.marblesMode ?? 'off';
+    rules.elements.ballotMode.value = initialRules.ballotMode ?? defaults.ballotMode;
+    peopleChoicePrevious = initialRules.peopleChoicePrevious ?? null;
     $('#poll-visibility').value = initialRules.pollShared.resultState;
     $('#poll-broadcast').checked = initialRules.pollShared.broadcast;
     $('#poll-shuffle').checked = initialRules.pollShared.randomize;
     $('#tiebreak-margin').value = initialRules.tiebreakMargin ?? defaults.tiebreakMargin;
-    $('#auto-tiebreak').checked = initialRules.autoTiebreak ?? defaults.autoTiebreak;
-    $('#wheel-mode').value = initialRules.wheelMode ?? defaults.wheelMode;
+    rules.elements.tiebreakTrigger.value = initialRules.autoTiebreak === false ? 'manual' :
+      initialRules.tiebreakMargin > 0 ? 'margin' : 'exact';
+    rules.elements.wheelMode.value = initialRules.wheelMode ?? defaults.wheelMode;
     rules.elements.blindBooking.value = String(initialRules.blindBooking ?? defaults.blindBooking);
     const clues = blindClueSettings(initialRules);
     for (const input of blindClueControls) input.checked = clues[input.dataset.blindClue];
     setupPollFields(initialRules.pollSettings);
+    rules.elements.sfb7FirstVoteType.value = sfb7FirstVoteType(initialRules);
+    rules.elements.sfb7MaxOptions.value = initialRules.sfb7MaxOptions ?? initialRules.pollSettings[0].maxOptions ?? defaults.pollSettings[0].maxOptions;
+    rules.elements.sfb7AutoTiebreak.checked = sfb7ExactTiebreak(initialRules);
     const excluded = initialRules.excludedGenres ?? [];
     $('#genreMode').value = excluded.length && !initialRules.genres.length ? 'exclude' : 'include';
     const selected = $('#genreMode').value === 'exclude' ? excluded : initialRules.genres;
@@ -378,33 +451,12 @@ function renderSetup(state) {
   }
   $('#controls').disabled = !editable || unavailable;
   const blindAvailable = state.serverRevision === serverRevision;
-  const ballotLocked = state.phase === 'paused';
-  rules.elements.blindBooking.disabled = !blindAvailable || ballotLocked;
-  rules.elements.ballotMode.disabled = ballotLocked && !!state.rules.blindBooking;
   $('#blind-clues').disabled = !blindAvailable;
   $('#setup-title').textContent = canReview ? 'Round controls' : editable ? 'Round setup' : 'Round settings';
   $('#setup-status').textContent = !serverOnline ? 'Disconnected' : busy ? 'Working…' : editable ? 'Editable' : 'Rules locked';
-  $('#key-warning').hidden = state.keys.dink;
-  $('#api-warning').hidden = state.keys.dink;
-  const canEditKeys = ['idle','complete','publish-error'].includes(state.phase);
-  $('#api-locked').hidden = canEditKeys && serverOnline;
-  $('#api-locked').textContent = serverOnline ? 'API keys can be changed after this round ends.' : 'Reconnect to the local app to save keys.';
-  for (const [name,missing] of [['dink','Required for live polls'],['tmdb','Optional for movie-only rounds']]) {
-    const input = apiKeysForm.elements[name];
-    const status = $(`#${name}-key-status`);
-    status.textContent = state.keys[name] ? 'Saved' : missing;
-    status.dataset.saved = String(state.keys[name]);
-    input.disabled = !canEditKeys || unavailable;
-    input.placeholder = state.keys[name] ? 'Paste a new key to replace it' :
-      name === 'dink' ? 'Paste your DinkDonk key' : 'Paste a TMDB token or key';
-  }
-  $('#api-app-version').textContent = state.appVersion ? `Version ${state.appVersion}` : '';
-  updateApiSaveButton();
   $('#host-movie').hidden = peopleOnly || (!canReview && state.phase !== 'idle') || state.serverRevision !== serverRevision;
   for (const control of $('#host-movie-form').elements) control.disabled = unavailable;
   const preparing = state.phase === 'idle';
-  $('#connect-dink').hidden = !preparing || state.keys.dink;
-  $('#start').hidden = !preparing;
   $('#start').disabled = unavailable;
   $('#start-demo').hidden = !preparing;
   $('#start-demo').disabled = unavailable;
@@ -425,7 +477,7 @@ function renderSetup(state) {
   if (viewerLimitForm.hidden) displayedViewerLimit = undefined;
   $('#active-viewer-limit').textContent = state.rules.perPerson == null
     ? 'Active limit: Unlimited' : `Active: ${state.rules.perPerson} approved · ${state.rules.perPerson + 2} total with pending`;
-  const canReset = ['idle','complete','collecting','reviewing','paused','marbles'].includes(state.phase) &&
+  const canReset = ['idle','complete','collecting','reviewing','paused','marbles','trailers'].includes(state.phase) &&
     (state.phase !== 'idle' || state.requests.length || state.polls.length);
   const demoComplete = state.demo && state.phase === 'complete';
   $('#prepare-round').hidden = !canReset || demoComplete || state.serverRevision !== serverRevision;
@@ -433,8 +485,9 @@ function renderSetup(state) {
   $('#prepare-round').classList.toggle('primary',state.phase === 'complete');
   $('#restore-defaults').disabled = unavailable || !editable;
   $('#restore-defaults').hidden = !editable;
+  $('#restore-defaults').textContent = paused ? 'Restore defaults in draft' : 'Restore default settings';
   $('#reset-help').hidden = state.phase !== 'paused';
-  $('#reset-help').textContent = 'Restoring defaults rechecks the saved queue.';
+  $('#reset-help').textContent = 'Apply rules and reopen to use this draft and recheck the queue.';
   $('#session-actions').hidden = !canReview;
   $('#demo-help').hidden = !state.demo;
   $('#demo-help').textContent = marbles ? 'Local demo · Add sample racers or simulate chat.' : state.demoControls ? 'Polls and simulated chat stay local. Use Demo controls to test vote outcomes and sample history.' :
@@ -475,27 +528,31 @@ function renderSetup(state) {
   const namedCount = state.choices?.length ?? 0;
   const approved = peopleOnly ? 0 : state.requests.filter(row => row.status === 'approved').length;
   const ballotCount = approved + namedCount + Number(!!state.includeConductorsChoice);
-  const ready = marbles ? ballotCount > 0 : namedCount ? ballotCount >= 2 : approved >= 2;
+  const sfb7 = isSfb7(state.rules);
+  const minimum = 3 + (state.rules.sfb7Wildcards ?? 1);
+  const ready = sfb7 ? approved >= minimum : marbles ? ballotCount > 0 : namedCount ? ballotCount >= 2 : approved >= 2;
   $('#publish-panel').hidden = !canReview;
   $('#publish-heading').textContent = marbles ? 'Marbles lineup' : 'First poll';
-  $('#publish').disabled = unavailable || !ready;
-  $('#publish-wheel-demo').hidden = marbles || !state.demo || state.serverRevision !== serverRevision;
+  $('#publish').disabled = unavailable || !ready || state.checkingBallot;
+  $('#publish-wheel-demo').hidden = sfb7 || marbles || !state.demo || state.serverRevision !== serverRevision;
   $('#publish-wheel-demo').disabled = unavailable || !ready;
   $('#publish-target').textContent = marbles ? 'One marble per entrant · Close entries when ready' : publicationTarget(state);
   $('#publish-readiness').textContent = marbles ? (ballotCount ? String(ballotCount) + ' ready to race' : 'Waiting for entrants') : ready ? `${ballotCount} choices on the first ballot.`
-    : peopleOnly || namedCount ? 'Add at least two choices to publish.' : `${approved} of 2 titles approved to publish.`;
+    : sfb7 ? `${approved} of ${minimum} titles approved to publish.` : peopleOnly || namedCount ? 'Add at least two choices to publish.' : `${approved} of 2 titles approved to publish.`;
   renderApprovalProgress($('#host-approval-progress'),state,approved,true);
   const choiceButton = $('#conductors-choice');
-  choiceButton.hidden = marbles || state.serverRevision !== serverRevision;
+  choiceButton.hidden = sfb7 || marbles || state.serverRevision !== serverRevision;
   choiceButton.disabled = unavailable;
   choiceButton.setAttribute('aria-pressed',String(!!state.includeConductorsChoice));
   choiceButton.textContent = state.includeConductorsChoice ? 'Remove Conductors Choice' : 'Add Conductors Choice';
-  $('#publish').textContent = marbles ? 'Prepare race' : state.demo ? 'Run demo poll' : 'Publish first poll';
+  $('#publish').textContent = marbles ? 'Prepare race' : state.checkingBallot ? 'Checking shortlist…' : state.demo ? 'Run demo poll' : 'Publish first poll';
   $('#demo-publish-note').hidden = !state.demo || marbles;
   if (state.demo && !marbles) $('#publish').setAttribute('aria-describedby','demo-publish-note');
   else $('#publish').removeAttribute('aria-describedby');
   $('#poll-summary').hidden = false;
-  $('#poll-summary').textContent = marbles ? 'Marbles on Stream · Manual start' : state.rules.wheelAfter && state.rules.wheelAfter !== 'off'
+  $('#poll-summary').textContent = marbles ? 'Marbles on Stream · Manual start' :
+    sfb7 ? `${pollTypes[sfb7FirstVoteType(state.rules)]} first vote · Shortlist and trailers · 2 min final${sfb7ExactTiebreak(state.rules) ? ' · Exact-tie vote enabled' : ''}` :
+    state.rules.wheelAfter && state.rules.wheelAfter !== 'off'
     ? `${state.rules.wheelAfter === 'first' ? 'First vote' : 'First vote → Ranked vote'} → ${wheelModes[state.rules.wheelMode] ?? wheelModes.winner}`
     :
     state.rules.pollSettings.slice(0,2).map(poll => poll.duration + ' min ' + pollTypes[poll.type].toLowerCase())
@@ -512,9 +569,13 @@ function renderSetup(state) {
     : 'DinkDonk rejected publication. Fix the error shown above, then retry. If the poll already exists, reconnect by ID.';
   $('#retry-publish').hidden = !!state.uncertain;
   for (const control of $('#recovery').elements) control.disabled = unavailable;
+  $('#results-recovery').hidden = !state.resultsError;
+  $('#retry-results').disabled = $('#end-without-results').disabled = unavailable;
   updateSummary();
   if (filling) {
+    validateSettings();
     savedDraft = currentRules();
+    displayedServerRules = JSON.stringify(state.nextRules ?? state.rules);
     setupSaveStatus = 'Setup saved on this computer.';
     updateDraftSummary(savedDraft);
   }
@@ -527,13 +588,77 @@ function publicationTarget(state) {
   return `DinkDonk · Results: ${visibility} · DGG chat post: ${broadcast ? 'On' : 'Off'}`;
 }
 
+function inactiveSetting(control) {
+  for (let parent = control.parentElement; parent && parent !== rules; parent = parent.parentElement) {
+    if (parent.hidden) return true;
+  }
+  return control.hidden;
+}
+
+const settingsErrors = new Map();
+let settingsErrorSerial = 0;
+function validateSettings(focus = false) {
+  const {yearFrom,yearTo,from,to,tiebreakMargin} = rules.elements;
+  yearTo.setCustomValidity(yearFrom.value && yearTo.value && Number(yearFrom.value) > Number(yearTo.value)
+    ? 'Enter a year at or after the starting year.' : '');
+  to.setCustomValidity((from.value || to.value) && (!from.value || !to.value || from.value === to.value)
+    ? 'Enter two different times, or clear both.' : '');
+  tiebreakMargin.setCustomValidity(!inactiveSetting(tiebreakMargin) && Number(tiebreakMargin.value) <= 0
+    ? 'Enter a margin greater than zero.' : '');
+  const invalid = Array.from(rules.elements).filter(control =>
+    control.willValidate && !control.validity.valid && !inactiveSetting(control));
+  for (const [control,error] of settingsErrors) {
+    if (invalid.includes(control)) continue;
+    control.removeAttribute('aria-invalid');
+    const descriptions = (control.getAttribute('aria-describedby') ?? '').split(' ').filter(id => id && id !== error.id);
+    if (descriptions.length) control.setAttribute('aria-describedby',descriptions.join(' '));
+    else control.removeAttribute('aria-describedby');
+    error.remove();
+    settingsErrors.delete(control);
+  }
+  for (const control of invalid) {
+    let error = settingsErrors.get(control);
+    if (!error) {
+      error = element('span','setting-error');
+      error.id = 'setting-error-' + ++settingsErrorSerial;
+      const anchor = control.closest('label') ?? control;
+      anchor.after(error);
+      control.setAttribute('aria-invalid','true');
+      control.setAttribute('aria-describedby',[control.getAttribute('aria-describedby'),error.id].filter(Boolean).join(' '));
+      settingsErrors.set(control,error);
+    }
+    error.textContent = control.validationMessage;
+  }
+  if (focus && invalid.length) {
+    const first = invalid[0];
+    if (!settingsReview.open && settingsReview.contains(first)) $('#review-all-settings').click();
+    first.focus();
+  }
+  return invalid.length === 0;
+}
+
 function currentRules() {
   const fields = {};
+  const saved = savedDraft ?? snapshot?.nextRules ?? snapshot?.rules ?? defaults;
   for (const control of rules.elements) {
-    if (control.name) fields[control.name] = control.type === 'checkbox' ? control.checked : control.value;
+    if (control.name && (control.type !== 'radio' || control.checked)) {
+      fields[control.name] = !control.validity.valid && inactiveSetting(control)
+        ? String(saved[control.name] ?? '') : control.type === 'checkbox' ? control.checked : control.value;
+    }
+  }
+  for (const pair of [['yearFrom','yearTo'],['from','to']]) {
+    const end = rules.elements[pair[1]];
+    if (end.validity.customError && inactiveSetting(end)) {
+      for (const name of pair) fields[name] = String(saved[name] ?? '');
+    }
   }
   fields.blindBooking = fields.ballotMode === 'movies' &&
     (snapshot?.serverRevision === serverRevision ? fields.blindBooking === 'true' : !!snapshot?.rules.blindBooking);
+  fields.autoTiebreak = fields.tiebreakTrigger !== 'manual';
+  fields.peopleChoicePrevious = peopleChoicePrevious;
+  if (fields.tiebreakTrigger !== 'margin') fields.tiebreakMargin = '0';
+  delete fields.tiebreakTrigger;
+  if (isSfb7(fields) && fields.autoAt !== '') fields.autoAt = String(Math.max(Number(fields.autoAt),3 + Number(fields.sfb7Wildcards || 1)));
   fields.blindClues = Object.fromEntries(blindClueControls.map(input => [input.dataset.blindClue,input.checked]));
   const selected = Array.from($('#genres').querySelectorAll(':checked'), input => input.value);
   fields.genres = $('#genreMode').value === 'include' ? selected : [];
@@ -541,20 +666,24 @@ function currentRules() {
   fields.genreMatch = 'any';
   fields.pollShared = {resultState:$('#poll-visibility').value,broadcast:$('#poll-broadcast').checked,
     randomize:$('#poll-shuffle').checked};
-  fields.pollSettings = Array.from(document.querySelectorAll('[data-poll]'), panel =>
-    Object.fromEntries(Array.from(panel.querySelectorAll('[data-field]'), input =>
-      [input.dataset.field,input.type === 'checkbox' ? input.checked : input.value])));
+  fields.pollSettings = Array.from(document.querySelectorAll('[data-poll]'), (panel,index) =>
+    Object.fromEntries(Array.from(panel.querySelectorAll('[data-field]'), input => {
+      const name = input.dataset.field;
+      const value = !input.validity.valid && inactiveSetting(input)
+        ? String(saved.pollSettings?.[index]?.[name] ?? defaults.pollSettings[index][name] ?? '') : input.value;
+      return [name,value];
+    })));
   return fields;
 }
 
 const draftSections = {
-  'Round format':['marblesMode'],
+  'Round format':['marblesMode','sfb7Wildcards'],
   'Approval and requests':['mode','mediaMode','perPerson'],
   'Ballot and clues':['ballotMode','blindBooking','blindClues'],
   'Eligibility':['runtime','months','maxShowings','yearFrom','yearTo','genres','excludedGenres','lowVotes','from','to'],
   'Publishing':['autoAt','pollShared','zone'],
-  'Votes and tiebreaker':['pollSettings','runoffSize','autoTiebreak','tiebreakMargin'],
-  'Wheel finale':['wheelAfter','wheelMode','wheelSize']
+  'Votes and tiebreaker':['pollSettings','runoffSize','runoffTrailers','autoTiebreak','tiebreakMargin','sfb7FirstVoteType','sfb7MaxOptions','sfb7AutoTiebreak'],
+  'Wheel finale':['wheelAfter','wheelMode','wheelSize','peopleWheelSize']
 };
 
 function updateDraftSummary(config) {
@@ -570,10 +699,12 @@ function updateDraftSummary(config) {
   const warning = $('#settings-publish-warning');
   const autoPublish = !isMarbles(config) && config.ballotMode !== 'people' && Number(config.autoAt) >= 2;
   warning.hidden = !paused || !autoPublish;
-  const post = !snapshot?.demo && config.pollShared.broadcast ? ' and posts the link in DGG' : '';
+  const post = !snapshot?.demo && config.pollShared.broadcast ? ' The poll link will be posted in DGG chat.' : '';
   const current = snapshot?.requests.filter(row => row.status === 'approved').length ?? 0;
-  const release = `At ${config.autoAt} approvals, reopening automatically opens the poll${post}.`;
-  warning.textContent = `${current} approved now. ${release} The queue is checked again before publishing.`;
+  warning.classList.toggle('publish-on-reopen',current >= Number(config.autoAt));
+  warning.textContent = current >= Number(config.autoAt)
+    ? `Reopening can publish immediately. ${current} are approved and the threshold is ${config.autoAt}. The app rechecks the queue first.${post}`
+    : `Reopening rechecks the queue and publishes if it reaches ${config.autoAt} approvals. ${current} are approved now.${post}`;
 }
 
 function scheduleSetupSave() {
@@ -585,21 +716,28 @@ function scheduleSetupSave() {
 function saveSetup() {
   if (!canSaveSetup(snapshot) || !serverOnline || busy) return;
   if (setupSaving) return setupSaving;
-  const config = currentRules();
-  const draft = JSON.stringify(config);
-  if (draft === JSON.stringify(savedDraft)) return;
   const phase = snapshot.phase;
   const feedback = message => {
     setupSaveStatus = message;
     updateDraftSummary(currentRules());
   };
-  if (Array.from(rules.elements).some(control => control.willValidate && !control.validity.valid)) {
+  if (!validateSettings()) {
     feedback('Finish entering valid settings to save your changes.');
     return;
   }
+  const config = currentRules();
+  const draft = JSON.stringify(config);
+  if (draft === JSON.stringify(savedDraft)) {
+    if (setupSaveStatus.startsWith('Finish entering')) feedback('Setup saved on this computer.');
+    return;
+  }
   feedback('Saving setup…');
-  setupSaving = request('/api/action',{action:'save-setup',phase,rules:config}).then(() => {
+  setupSaving = request('/api/action',{action:'save-setup',phase,rules:config,baseline:savedDraft}).then(updated => {
     savedDraft = config;
+    if (JSON.stringify(currentRules()) === draft && snapshot.phase === updated.phase) {
+      setupFilled = false;
+      render(updated);
+    }
     feedback('Setup saved on this computer.');
   }).catch(error => {
     feedback('Setup could not be saved. ' + error.message);
@@ -611,19 +749,27 @@ function saveSetup() {
 }
 
 const pollFlowArts = {single_choice:'single',multi_choice:'multi',ranked_choice:'ranked',point_assignment:'points',instant_runoff:'elimination'};
-const flowArtPieces = {requests:3,people:3,blind:4,single:3,multi:3,ranked:3,points:3,elimination:3,tiebreak:2,wheel:1,winner:1,
+const flowArtPieces = {requests:3,people:3,blind:4,single:3,multi:3,ranked:3,points:3,elimination:3,tiebreak:2,wheel:1,winner:1,trailers:3,
   'race-signups':3,'race-titles':2,'race-lineup':3,'marble-track':3,'race-finish':1};
 
 function settingsFlowArt(kind) {
   const art = element('div',`settings-flow-art flow-art-${kind}`);
   art.setAttribute('aria-hidden','true');
+  if (kind === 'trailers-during') {
+    const player = element('div','flow-trailer-player');
+    player.append(element('span','flow-trailer-play'));
+    const ballot = element('div','flow-trailer-ballot');
+    ballot.append(element('span'),element('span'),element('span'));
+    art.append(player,element('span','flow-trailer-plus'),ballot);
+    return art;
+  }
   for (let index = 0; index < flowArtPieces[kind]; index++) {
     art.append(element('span',null,kind === 'ranked' ? index + 1 : undefined));
   }
   return art;
 }
 
-function renderSettingsFlow(config) {
+function roundFlowSteps(config) {
   const wheel = config.wheelAfter !== 'off';
   const ranked = config.wheelAfter === 'second';
   const second = config.wheelAfter !== 'first';
@@ -632,9 +778,20 @@ function renderSettingsFlow(config) {
   let steps = [config.ballotMode === 'people' ? ['Viewer signups','People’s choices','people'] :
     ['Requests',mediaModes[config.mediaMode] ?? mediaModes.movie,'requests'],
   [config.blindBooking ? 'Blind ballot' : 'First poll',description(0),config.blindBooking ? 'blind' : voteArt(0)]];
-  if (second) steps.push(ranked ? ['Ranked vote',`${config.runoffSize || wheelFinalistDefault} finalist spots · ${config.pollSettings[1].duration} min`,'ranked'] :
-    ['Runoff',description(1),voteArt(1)]);
-  if (wheel) steps.push(['Wheel finale',wheelModes[config.wheelMode] ?? wheelModes.winner,'wheel']);
+  if (second) {
+    const timing = allowsRunoffTrailers(config) && config.runoffTrailers;
+    const condition = 'If at least two choices advance';
+    if (timing === 'before') steps.push(['Trailers before voting','Runoff trailers OBS source','trailers',null,'If a movie or TV finalist advances to the second vote']);
+    steps.push(timing === 'during'
+      ? [ranked ? 'Ranked vote with trailers' : 'Runoff with trailers','5 min minimum with trailers','trailers-during',null,condition]
+      : ranked ? ['Ranked vote',`${config.runoffSize || wheelFinalistDefault} finalist spots · ${config.pollSettings[1].duration} min`,'ranked',null,condition]
+      : ['Runoff',description(1),voteArt(1),null,condition]);
+  }
+  if (wheel) {
+    const wheelLabel = wheelModes[config.wheelMode] ?? wheelModes.winner;
+    const spots = config.peopleWheelSize || (ranked && config.wheelSize) || peopleChoiceDefaults.wheelSize;
+    steps.push(['Wheel finale',config.ballotMode === 'people' ? `Top ${spots} · ${wheelLabel}` : wheelLabel,'wheel']);
+  }
   const tiebreak = config.autoTiebreak && !wheel
     ? `${Number(config.tiebreakMargin) > 0 ? `Within ${percentagePoints(config.tiebreakMargin)}` : 'Exact tie'} · ${description(2)}` : '';
   steps.push(['Winner',tiebreak ? 'After the runoff or tiebreaker' : wheel ? 'Selected by the wheel' : 'After the runoff or host 1v1','winner',tiebreak]);
@@ -648,13 +805,52 @@ function renderSettingsFlow(config) {
       ['Race results','Shown in Marbles on Stream','race-finish']
     ];
   }
-  const key = JSON.stringify(steps);
-  for (const flow of flowDiagrams) {
+  if (isSfb7(config)) steps = [
+    ['Requests',mediaModes[config.mediaMode] ?? mediaModes.movie,'requests'],
+    ['First poll',`${pollTypes[sfb7FirstVoteType(config)]} · ${config.pollSettings[0].duration} min · Top two advance`,pollFlowArts[sfb7FirstVoteType(config)]],
+    ['Shortlist',`Conductor + ${config.sfb7Wildcards || 1} wheel wildcard(s)`,'wheel'],
+    ['Trailer stage','Play on the SFB7 Mode OBS source','trailers'],
+    ['Final vote','Single choice · 2 min','single'],
+    ['Winner','Highest vote total','winner',sfb7ExactTiebreak(config) ? `Exact tie · ${description(2)}` : '']
+  ];
+  return steps;
+}
+
+function renderSettingsFlow(config) {
+  const editing = snapshot?.phase === 'paused';
+  const next = ['idle','complete'].includes(snapshot?.phase);
+  const active = next ? config : snapshot?.rules ?? config;
+  const preview = editing || next ? config : active;
+  $('#host-round-flow-label').textContent = editing ? 'Active round flow' : 'Round flow';
+  $('#settings-flow-title').textContent = editing ? 'After reopening' : next ? 'Next round flow' : 'Active round flow';
+  const activeSteps = roundFlowSteps(active);
+  const previewSteps = preview === active ? activeSteps : roundFlowSteps(preview);
+  const phase = snapshot?.phase;
+  const relevant = phase === 'marbles' ? snapshot.race?.started ? /^Run the race/ : /^Prepare lineup/ :
+    phase === 'trailers' ? snapshot.sfb7?.kind === 'runoff' ? /^Trailers before voting/ :
+      snapshot.sfb7?.trailerReview || snapshot.sfb7?.loading || snapshot.sfb7?.queue ? /^Trailer stage/ : /^Shortlist/ :
+    phase === 'wheel' ? /^Wheel finale/ : phase === 'complete' ? /^(Winner|Race results)/ :
+    phase === 'runoff' || phase === 'tiebreak' ? /^(Runoff|Ranked vote|Final vote)/ :
+    phase === 'first' ? /^(First poll|Blind ballot)/ : null;
+  const compact = $('#host-flow-compact');
+  const current = Math.max(0,activeSteps.findIndex(([label]) => relevant?.test(label)));
+  const compactKey = JSON.stringify([activeSteps.map(([label]) => label),current]);
+  if (compact.dataset.key !== compactKey) {
+    compact.dataset.key = compactKey;
+    compact.replaceChildren(...activeSteps.map(([label],index) => {
+      const item = element('span',null,label);
+      if (index === current) item.setAttribute('aria-current','step');
+      return item;
+    }));
+  }
+  for (const [flow,steps] of [[hostRoundFlow.querySelector('ol'),activeSteps],[$('#settings-flow'),previewSteps]]) {
+    const key = JSON.stringify(steps);
     if (flow.dataset.flow === key) continue;
     flow.dataset.flow = key;
-    flow.replaceChildren(...steps.map(([label,detail,art,branch]) => {
+    flow.replaceChildren(...steps.map(([label,detail,art,branch,condition]) => {
       const step = element('li');
       step.append(element('strong',null,label),element('span',null,detail),settingsFlowArt(art));
+      if (condition) step.append(element('p','flow-condition',condition));
       if (branch) {
         const optional = element('div','flow-tiebreak-branch');
         optional.append(element('strong',null,'Via tiebreaker if needed'),element('span',null,branch));
@@ -665,19 +861,18 @@ function renderSettingsFlow(config) {
   }
   hostRoundFlow.hidden = false;
   const note = $('#settings-flow-note');
-  note.hidden = isMarbles(config) || !second;
-  note.textContent = ranked ? 'The host can choose a 1v1 after the ranked vote in place of the wheel.' :
+  note.hidden = isSfb7(preview) || isMarbles(preview) || preview.wheelAfter === 'first';
+  note.textContent = preview.wheelAfter === 'second' ? 'The host can choose a 1v1 after the ranked vote in place of the wheel.' :
     'The host can open a top-two 1v1 after the runoff when the third poll is still available.';
 }
 
 $('#review-all-settings').addEventListener('click',() => {
   if (!snapshot || settingsReview.open) return;
   const slots = [
-    ['#quick-settings','#review-quick-slot'],['#quick-eligibility-rules','#review-eligibility-basics'],
-    ['#past-showings-setting','#review-eligibility-basics'],['#years-group','#review-eligibility-slot'],
-    ['#genre-group','#review-eligibility-slot'],['#rewatch-group','#review-eligibility-slot'],
-    ['#poll-group','#review-polls-slot'],['.wheel-setup','#review-wheel-slot'],
-    ['#restore-defaults','#review-reset-slot'],['#reset-help','#review-reset-slot']
+    ['#quick-settings','#review-quick-slot'],['.round-mode-picker','#review-format-slot'],
+    ['#format-options','#review-format-slot'],['#round-finish-options','#review-wheel-slot'],
+    ['#quick-eligibility-rules','#review-eligibility-basics'],['#past-showings-setting','#review-eligibility-basics'],
+    ['#auto-publish-quick','#review-auto-publish-slot']
   ];
   reviewPlacements = slots.map(([selector,slot]) => {
     const node = $(selector);
@@ -686,14 +881,6 @@ $('#review-all-settings').addEventListener('click',() => {
     $(slot).append(node);
     return [node,marker];
   });
-  reviewDetails = new Map([...settingsReview.querySelectorAll('details')].map(panel => [panel,panel.open]));
-  for (const panel of reviewDetails.keys()) {
-    panel.open = true;
-    panel.querySelector('summary').tabIndex = -1;
-  }
-  const wheelWasOpen = !wheelSetupFields.hidden;
-  settingsReview.dataset.wheelWasOpen = String(wheelWasOpen);
-  showWheelSetup(true);
   $('#settings-apply-error').hidden = true;
   settingsReview.showModal();
   $('.settings-review-body').scrollTop = 0;
@@ -703,7 +890,7 @@ $('#close-settings-review').addEventListener('click',() => settingsReview.close(
 $('#keep-settings-draft').addEventListener('click',() => settingsReview.close());
 $('#review-pause').addEventListener('click',() => act({action:'pause'}));
 $('#apply-settings-review').addEventListener('click',async () => {
-  if (snapshot?.phase !== 'paused' || !rules.reportValidity()) return;
+  if (snapshot?.phase !== 'paused' || !validateSettings(true)) return;
   $('#settings-apply-error').hidden = true;
   await act({action:'resume',rules:currentRules()});
   if (snapshot.phase !== 'paused') settingsReview.close();
@@ -714,30 +901,48 @@ $('#apply-settings-review').addEventListener('click',async () => {
   }
 });
 settingsReview.addEventListener('click',event => {
-  if (event.target.closest('summary')) event.preventDefault();
   const target = event.target.closest('[data-settings-jump]');
   if (target) document.getElementById(target.dataset.settingsJump).scrollIntoView({block:'start'});
 });
 settingsReview.addEventListener('close',() => {
-  for (const panel of settingsReview.querySelectorAll('details')) {
-    panel.open = reviewDetails.get(panel) ?? false;
-    panel.querySelector('summary').removeAttribute('tabindex');
-  }
   for (const [node,marker] of reviewPlacements) marker.replaceWith(node);
   reviewPlacements = [];
-  reviewDetails.clear();
-  showWheelSetup(settingsReview.dataset.wheelWasOpen === 'true');
   if (snapshot) renderSetup(snapshot);
 });
 
 rules.addEventListener('click',event => {
+  const mode = event.target.closest('[data-round-mode]');
+  if (mode) {
+    if (mode.matches(':disabled,[aria-pressed="true"]')) return;
+    const choice = mode.dataset.roundMode;
+    const wasPeopleChoice = rules.elements.marblesMode.value === 'off' && rules.elements.ballotMode.value === 'people';
+    const firstVoteType = $('#poll-settings [data-poll="0"] [data-field="type"]');
+    if (choice === 'people') {
+      peopleChoicePrevious = {wheelAfter:rules.elements.wheelAfter.value,firstVoteType:firstVoteType.value};
+      rules.elements.wheelAfter.value = peopleChoiceDefaults.wheelAfter;
+      firstVoteType.value = peopleChoiceDefaults.firstVoteType;
+      firstVoteType.dispatchEvent(new Event('input'));
+    } else if (wasPeopleChoice) {
+      rules.elements.wheelAfter.value = peopleChoicePrevious?.wheelAfter ?? defaults.wheelAfter;
+      firstVoteType.value = peopleChoicePrevious?.firstVoteType ?? defaults.pollSettings[0].type;
+      firstVoteType.dispatchEvent(new Event('input'));
+      peopleChoicePrevious = null;
+    }
+    rules.elements.marblesMode.value = ['sfb7','titles','play'].includes(choice) ? choice : 'off';
+    rules.elements.ballotMode.value = choice === 'people' ? 'people' : 'movies';
+    rules.elements.blindBooking.value = String(choice === 'blind');
+    updateSummary();
+    validateSettings();
+    scheduleSetupSave();
+    return;
+  }
   const button = event.target.closest('[data-reset-section]');
   if (!button || button.disabled || $('#controls').disabled) return;
   const section = button.dataset.resetSection;
   const fields = {
     years:['yearFrom','yearTo'],
     exceptions:['from','to','lowVotes'],
-    polls:['runoffSize','zone','autoTiebreak','tiebreakMargin','wheelAfter','wheelMode','wheelSize']
+    polls:['runoffSize','runoffTrailers','zone','tiebreakMargin','wheelAfter','wheelMode','wheelSize','peopleWheelSize']
   }[section] ?? [];
   for (const name of fields) {
     const control = rules.elements[name];
@@ -749,6 +954,13 @@ rules.addEventListener('click',event => {
     for (const input of $('#genres').querySelectorAll('input')) input.checked = false;
   }
   if (section === 'polls') {
+    if (rules.elements.marblesMode.value === 'off' && rules.elements.ballotMode.value === 'people') {
+      rules.elements.wheelAfter.value = peopleChoiceDefaults.wheelAfter;
+    }
+    rules.elements.tiebreakTrigger.value = 'exact';
+    rules.elements.sfb7AutoTiebreak.checked = true;
+    rules.elements.sfb7FirstVoteType.value = defaults.pollSettings[0].type;
+    rules.elements.sfb7MaxOptions.value = defaults.pollSettings[0].maxOptions;
     $('#poll-visibility').value = defaults.pollShared.resultState;
     $('#poll-broadcast').checked = defaults.pollShared.broadcast;
     $('#poll-shuffle').checked = defaults.pollShared.randomize;
@@ -760,6 +972,7 @@ rules.addEventListener('click',event => {
     }
   }
   updateSummary();
+  validateSettings();
   scheduleSetupSave();
 });
 
@@ -800,54 +1013,171 @@ function announcementText(config) {
   return [...parts,...counts,'Genre list on overlay'].join(' | ') + ' dinkDonk';
 }
 
+const obsChecklist = $('#obs-checklist');
+function renderObsChecklist(config) {
+  const audio = '1920 × 1080 · Video and audio';
+  const overlayChoices = [...overlayMenu.querySelectorAll('[data-copy]')].slice(0,7);
+  const sources = isSfb7(config) ? [['SFB7 Mode','/sfb7',audio]] : [['Main overlay','','']];
+  if (!isSfb7(config) && !isMarbles(config)) {
+    if (config.wheelAfter !== 'off') sources.push(['Wheel finale','/overlay?style=wheel',audio]);
+    if (allowsRunoffTrailers(config) && ['before','during'].includes(config.runoffTrailers)) {
+      sources.push(['Runoff trailers','/trailers',audio]);
+    }
+  }
+  const key = JSON.stringify(sources);
+  if (obsChecklist.dataset.key === key) return;
+  const existing = obsChecklist.querySelector('select')?.value;
+  obsChecklist.dataset.key = key;
+  obsChecklist.replaceChildren(element('h3',null,'OBS sources for this round'));
+  const status = element('p','help obs-copy-status');
+  status.setAttribute('role','status');
+  status.hidden = true;
+  for (const [label,path,details] of sources) {
+    const row = element('div','obs-checklist-row');
+    const info = element('div');
+    info.append(element('strong',null,label));
+    let select;
+    if (!path) {
+      select = element('select');
+      select.setAttribute('aria-label','Main OBS overlay layout');
+      for (const choice of overlayChoices) {
+        const option = element('option',null,choice.previousElementSibling.childNodes[0].textContent.trim());
+        option.value = choice.dataset.copy;
+        select.append(option);
+      }
+      select.value = existing || '/overlay';
+      info.append(select);
+    }
+    const description = element('small',null,details);
+    const updateSize = () => {
+      const choice = overlayChoices.find(option => option.dataset.copy === select.value);
+      description.textContent = choice?.previousElementSibling.querySelector('small').textContent ?? '';
+    };
+    if (select) {
+      updateSize();
+      select.addEventListener('change',updateSize);
+    }
+    info.append(description);
+    const copy = element('button',null,'Copy URL');
+    copy.type = 'button';
+    copy.setAttribute('aria-label','Copy ' + label + ' URL');
+    copy.addEventListener('click',async () => {
+      const url = overlayUrl(path || select.value);
+      status.hidden = false;
+      try {
+        await navigator.clipboard.writeText(url);
+        status.textContent = label + ' URL copied.';
+      } catch {
+        status.textContent = url;
+      }
+    });
+    row.append(info,copy);
+    obsChecklist.append(row);
+  }
+  const notes = [];
+  if (!isSfb7(config) && (isMarbles(config) || config.blindBooking || usesNames(config))) {
+    notes.push('Your main overlay adapts to this format.');
+  }
+  if (isSfb7(config) || sources.length > 1) notes.push('In OBS, enable Control audio via OBS on each source that plays sound.');
+  if (notes.length) obsChecklist.append(element('p','help',notes.join(' ')));
+  obsChecklist.append(status);
+}
+
 function updateSummary() {
   const config = currentRules();
+  for (const button of rules.querySelectorAll('[data-auto-at]')) {
+    button.setAttribute('aria-pressed',String(button.dataset.autoAt === rules.elements.autoAt.value));
+  }
   const marbles = isMarbles(config);
-  const names = marbles && usesNames(config);
+  const sfb7 = isSfb7(config);
+  const names = usesNames(config) && !sfb7;
+  const marbleSignups = marbles && names;
+  const nextRound = ['idle','complete'].includes(snapshot?.phase);
+  const roundRules = nextRound ? config : snapshot?.rules;
+  if (roundRules) renderObsChecklist(snapshot.phase === 'paused' ? config : roundRules);
+  const requiredKeys = roundRules ? updateApiConnections(snapshot,snapshot.phase === 'paused' ? config : roundRules) : null;
+  const modeCard = $('#setup-round-mode');
+  modeCard.hidden = !roundRules;
+  if (roundRules) {
+    const roundMarbles = isMarbles(roundRules);
+    const roundSfb7 = isSfb7(roundRules);
+    const roundNames = usesNames(roundRules) && !roundSfb7;
+    const wheelActive = !roundMarbles && !roundSfb7 && ['first','second'].includes(roundRules.wheelAfter);
+    const trailersActive = allowsRunoffTrailers(roundRules) && ['before','during'].includes(roundRules.runoffTrailers);
+    modeCard.dataset.format = roundSfb7 ? 'sfb7' : roundMarbles ? 'marbles' : 'poll';
+    $('#setup-round-mode-label').textContent = nextRound ? 'Next round' : 'Active round';
+    $('#setup-round-mode-name').textContent = roundSfb7 ? 'SFB7' :
+      roundMarbles ? roundNames ? 'Marbles · !play signups' : 'Marbles · Approved titles' :
+      roundNames ? 'People’s Choice' : roundRules.blindBooking ? 'Blind Booking' : 'DinkDonk polls';
+    const commands = requestCommands(roundRules,snapshot?.tvRequestCommand).map(({name}) => name).join(' / ');
+    $('#setup-round-mode-detail').textContent = [
+      commands,
+      roundSfb7 ? 'SFB7 OBS source' : 'Main OBS layout',
+      wheelActive && 'Wheel finale',
+      trailersActive && 'Separate OBS source for runoff trailers'
+    ].filter(Boolean).join(' · ');
+  }
   const zoneSlot = $(marbles ? '#marbles-zone-slot' : '#poll-zone-slot');
   const zone = $('#zone-setting');
   if (zone.parentElement !== zoneSlot) zoneSlot.append(zone);
   $('#marbles-zone-slot').hidden = !marbles;
   $('#zone-label').textContent = marbles ? 'Time zone for showing windows' : 'Time zone for poll titles and showing times';
-  $('#marbles-mode').disabled = snapshot?.phase === 'paused' || snapshot?.serverRevision !== serverRevision;
-  $('#marbles-mode-help').textContent = {
-    off:'Collect entries and vote on DinkDonk.',
-    titles:'Apply the usual request rules. Every approved title gets a marble.',
-    play:'Viewers type !play for one marble each.'
-  }[config.marblesMode];
+  const formatNeedsRestart = snapshot && snapshot.serverRevision !== serverRevision;
+  const activeMode = marbles || sfb7 ? config.marblesMode : names ? 'people' : config.blindBooking ? 'blind' : 'standard';
+  const canSwitchNamedBallot = snapshot?.phase === 'paused' && snapshot.rules.marblesMode === 'off' && !snapshot.rules.blindBooking;
+  for (const card of rules.querySelectorAll('[data-round-mode]')) {
+    const option = card.dataset.roundMode;
+    card.setAttribute('aria-pressed',String(option === activeMode));
+    card.disabled = !snapshot || formatNeedsRestart ||
+      (!nextRound && !(canSwitchNamedBallot && ['standard','people'].includes(option)));
+  }
+  const formatLock = $('#round-format-lock');
+  formatLock.hidden = !snapshot || (!formatNeedsRestart && nextRound);
+  formatLock.textContent = formatNeedsRestart ? 'Restart Conductor’s Booth to change the round format.' :
+    canSwitchNamedBallot ? 'Start a new round to switch to Blind Booking, SFB7, or Marbles.' :
+    'The round format is locked until the round ends or you prepare a new round.';
   for (const selector of ['#approval-setting','#media-setting','#limit-settings','#viewer-limit-help','#quick-eligibility-rules',
-    '#past-showings-setting','#years-group','#genre-group','#rewatch-group','#review-eligibility']) $(selector).hidden = names;
-  for (const selector of ['#ballot-mode-setting','#auto-publish-setting','#auto-publish-help','.wheel-setup','#poll-group','#review-polls','#review-finale'])
-    $(selector).hidden = marbles;
-  const autoPublishField = $('#auto-publish-setting').closest('.explained-field');
-  if (autoPublishField) autoPublishField.hidden = marbles;
+    '#past-showings-setting','#review-requests','#review-eligibility']) $(selector).hidden = names;
+  for (const selector of ['#review-polls','#review-publishing']) $(selector).hidden = marbles;
+  for (const selector of ['#round-finish-options','#review-finale','.wheel-setup']) $(selector).hidden = marbles || sfb7;
+  $('#auto-publish-quick').hidden = marbles || names;
+  $('#format-options').hidden = !sfb7 && activeMode !== 'blind';
+  $('#sfb7-settings').hidden = !sfb7;
+  const trailerPanel = $('#runoff-trailer-settings');
+  trailerPanel.hidden = !allowsRunoffTrailers(config);
+  const trailerTimingHelp = {
+    before:'Play the selected trailers first, then open the runoff vote.',
+    during:'The runoff opens with the trailers. Voting lasts at least five minutes, with at least one minute after the estimated playlist ends.'
+  }[config.runoffTrailers];
+  trailerPanel.dataset.enabled = String(!!trailerTimingHelp);
+  $('#runoff-trailer-obs').hidden = !trailerTimingHelp;
+  $('#runoff-trailer-off').hidden = !!trailerTimingHelp;
+  const trailerTimingMessage = $('#runoff-trailer-timing-help');
+  const trailerDescription = trailerTimingHelp
+    ? trailerTimingHelp + ' Trailers need a second vote with at least one movie or TV finalist. Named choices have no trailer.' : '';
+  if (trailerTimingMessage.textContent !== trailerDescription) trailerTimingMessage.textContent = trailerDescription;
+  rules.elements.autoAt.min = sfb7 ? 3 + Number(config.sfb7Wildcards || 1) : 2;
+  if (sfb7 && rules.elements.autoAt.value !== config.autoAt) rules.elements.autoAt.value = config.autoAt;
+  $('#auto-publish-help').textContent = sfb7
+    ? `SFB7 needs at least ${rules.elements.autoAt.min} approved titles for the selected wildcard count. Leave blank to publish manually.`
+    : 'Counts approved titles. Leave blank to publish manually.';
   for (const button of settingsReview.querySelectorAll('[data-settings-jump]')) {
-    button.hidden = !!document.getElementById(button.dataset.settingsJump).hidden;
+    button.hidden = !!document.getElementById(button.dataset.settingsJump).closest('[hidden]');
   }
   const preparing = snapshot?.phase === 'idle';
   if (preparing) {
-    const needsDink = !marbles || (!names && (Number(config.months) > 0 || config.maxShowings !== ''));
-    $('#start').hidden = needsDink && !snapshot.keys.dink;
-    $('#connect-dink').hidden = !needsDink || snapshot.keys.dink;
-    $('#key-warning').hidden = !needsDink || snapshot.keys.dink;
-    $('#host-movie').hidden = names || (marbles && !snapshot.keys.dink && needsDink) || snapshot.serverRevision !== serverRevision;
+    $('#host-movie').hidden = names || (marbles && !snapshot.keys.dink && requiredKeys.dink) || snapshot.serverRevision !== serverRevision;
   }
   $('#host-intro').textContent = marbles
-    ? (names ? 'Collect chat signups and race them in Marbles on Stream.' : 'Review requests and race the approved titles in Marbles on Stream.')
+    ? (marbleSignups ? 'Collect chat signups and race them in Marbles on Stream.' : 'Review requests and race the approved titles in Marbles on Stream.')
+    : names ? 'Collect viewer names for a DinkDonk vote. The winner picks what to watch.'
     : 'Collect suggestions from Destiny.gg and run the vote on DinkDonk.';
   $('#start').textContent = names ? 'Open signups' : 'Start suggestions';
-  $('#ballot-entries-help').textContent = config.ballotMode === 'people'
-    ? 'Viewers enter with !rqchoice. The vote decides who gets to pick what to watch.'
-    : 'Approved requests go on the ballot. Only the host can add a viewer’s Choice entry. If it wins, that viewer picks what to watch.';
-  $('#blind-booking-settings').hidden = marbles || config.ballotMode === 'people';
-  $('#blind-clues').hidden = !config.blindBooking;
-  $('#blind-booking-help').textContent = snapshot?.serverRevision !== serverRevision ? 'Restart the local server to enable Blind Booking.' :
-    snapshot?.phase === 'paused' ? 'Ballot format locks when suggestions open. Prepare a new round to switch formats.' :
-    config.blindBooking ? 'The overlay shows request counts until voting. Only the winning title is revealed.' :
-    'Standard shows titles. Blind Booking shows clues and reveals the winning title at the end.';
+  $('#blind-clues').hidden = activeMode !== 'blind';
   const mediaMode = snapshot?.phase === 'idle' ? config.mediaMode : snapshot?.rules.mediaMode ?? defaults.mediaMode;
-  const needsTmdb = config.mediaMode !== 'movie' && !snapshot?.keys.tmdb;
-  $('#host-title').textContent = names ? 'Marbles signups' : mediaMode === 'tv' ? 'TV requests' : mediaMode === 'mixed' ? 'Movie and TV requests' : 'Movie requests';
+  const needsTmdb = requiredKeys?.tmdb && !snapshot?.keys.tmdb;
+  $('#host-title').textContent = sfb7 ? 'SFB7 requests' : marbleSignups ? 'Marbles signups' :
+    names ? 'People’s Choice' : mediaMode === 'tv' ? 'TV requests' : mediaMode === 'mixed' ? 'Movie and TV requests' : 'Movie requests';
   $('#host-movie-label').textContent = mediaMode === 'tv' ? 'Add a TV show' : mediaMode === 'mixed' ? 'Add a title' : 'Add a movie';
   $('#host-movie-query').placeholder = mediaMode === 'movie' ? 'The Thing (1982)' : 'Breaking Bad (2008)';
   $('#media-help').hidden = config.mediaMode === 'movie';
@@ -857,44 +1187,76 @@ function updateSummary() {
       `${snapshot?.tvRequestCommand ? 'Viewers use !rqshow.' : 'Restart the local server to enable !rqshow.'} Max runtime uses episode length.`
   ].filter(Boolean).join(' ');
   $('#viewer-limit-help').textContent = Number(config.perPerson) > 0
-    ? `Each viewer can have up to ${config.perPerson} approved and ${Number(config.perPerson) + 2} total across approved and pending.`
+    ? `${config.perPerson} approved and ${Number(config.perPerson) + 2} total per viewer, including pending. Reaching the approval cap clears their other pending requests.`
     : 'Leave blank for unlimited suggestions per viewer.';
   const plan = $('#setup-publish-plan');
-  plan.hidden = !snapshot || marbles || config.ballotMode === 'people' || !['idle','paused'].includes(snapshot.phase) || !config.autoAt || !!snapshot.demo;
-  plan.textContent = `Auto-publish at ${config.autoAt} approvals · ${publicationTarget({rules:config})}`;
+  const publishingRules = nextRound || snapshot?.phase === 'paused' ? config : snapshot?.rules;
+  const canAutoPublish = publishingRules?.ballotMode !== 'people' && Number(publishingRules?.autoAt) >= 2;
+  plan.hidden = !publishingRules || isMarbles(publishingRules) ||
+    !['idle','complete','paused','collecting','reviewing'].includes(snapshot?.phase);
+  if (publishingRules) {
+    const prefix = snapshot?.phase === 'paused' ? 'After reopening · ' : '';
+    $('#setup-publish-action').textContent = prefix + (canAutoPublish ? `Auto-publish at ${publishingRules.autoAt} approvals` : 'Publish manually');
+    $('#setup-publish-target').textContent = publicationTarget({rules:publishingRules,demo:!nextRound && snapshot.demo});
+  }
   const wheelEnabled = config.wheelAfter !== 'off';
   const rankedFinal = config.wheelAfter === 'second';
   const elimination = config.wheelMode === 'elimination';
   const ranked = $('#poll-settings [data-poll="1"]');
   if (!ranked) return;
-  wheelSetupToggle.parentElement.classList.toggle('wheel-setup-enabled',wheelEnabled);
+  $('.wheel-setup').classList.toggle('wheel-setup-enabled',wheelEnabled);
   $('#wheel-setup-state').textContent = rankedFinal ? 'After ranked vote' : wheelEnabled ? 'After first vote' : 'Off';
   const runoffSpots = $('#runoff-spots-field');
+  const spotsSlot = $(rankedFinal ? '#wheel-ranked-spots' : '#runoff-spots-slot');
+  if (runoffSpots.parentElement !== spotsSlot) spotsSlot.append(runoffSpots);
   $('#wheel-mode-field').hidden = !wheelEnabled;
-  $('#wheel-size-field').hidden = !rankedFinal;
-  $('#wheel-size').disabled = !rankedFinal;
-  $('#wheel-mode-help').textContent = elimination ? 'Each spin removes one title. Higher scores are less likely to be eliminated.' :
-    'One spin picks the winner. Higher scores get bigger slices.';
+  const peopleWheel = wheelEnabled && !marbles && config.ballotMode === 'people';
+  $('#wheel-size-field').hidden = !rankedFinal || peopleWheel;
+  $('#wheel-size').disabled = !rankedFinal || peopleWheel;
+  $('#people-wheel-size-field').hidden = !peopleWheel;
+  $('#people-wheel-size').placeholder = String((rankedFinal && config.wheelSize) || peopleChoiceDefaults.wheelSize);
+  $('#people-wheel-size-help').textContent = rankedFinal
+    ? 'Ranking points in the second vote decide who reaches the wheel. Ties at the cutoff are decided by a draw.'
+    : 'The first poll includes all entrants. Its highest vote totals qualify for the wheel. Ties at the cutoff are decided by a draw.';
+  $('#wheel-mode-help').textContent = elimination
+    ? 'Each spin removes one choice. Higher scores are safer. Spins take 2.5–3.6 seconds with six or more choices, then slow down for the final two.'
+    : 'One 15–25 second spin picks the winner. Higher scores get bigger slices.';
   $('#wheel-plan').textContent = rankedFinal ? 'Viewers rank the finalists. Their ranking points set the odds for the wheel finale.' :
-    wheelEnabled ? 'The first vote sets the odds. The host starts the wheel after voting closes.' :
+    wheelEnabled ? 'The first vote sets the wheel odds. This skips the runoff and its trailer stage.' :
     'A first vote and a runoff decide the winner. A close result can trigger a tiebreaker.';
-  $('#tiebreak-margin-field').hidden = !config.autoTiebreak;
-  $('#tiebreak-margin-help').textContent = wheelEnabled ? 'Automatic tiebreaks apply to rounds that finish by poll. After a ranked vote, you can choose a 1v1 before the wheel spins.' :
-    config.autoTiebreak ? '0% means exact tie. A margin of 1% also includes choices within 1 percentage point of the leader.' :
-    'You can open a single-choice 1v1 from the second poll’s results.';
-  runoffSpots.hidden = config.wheelAfter === 'first' && !settingsReview.open;
+  const first = $('#poll-settings [data-poll="0"]');
+  for (const field of first.querySelectorAll('[data-field="type"],[data-field="maxOptions"],[data-field="maxPoints"]')) {
+    const type = config.pollSettings[0].type;
+    field.closest('.explained-field').hidden = sfb7 || (field.dataset.field === 'maxOptions' && type !== 'multi_choice') ||
+      (field.dataset.field === 'maxPoints' && type !== 'point_assignment');
+  }
+  rules.elements.sfb7FirstVoteType.closest('.explained-field').hidden = !sfb7;
+  rules.elements.sfb7MaxOptions.closest('.explained-field').hidden = !sfb7 || config.sfb7FirstVoteType !== 'multi_choice';
+  $('#standard-tiebreak-trigger').hidden = sfb7 || wheelEnabled;
+  $('#sfb7-tiebreak-trigger').hidden = !sfb7;
+  $('#tiebreak-method-help').hidden = sfb7;
+  $('#tiebreak-method-help').textContent = 'A manual 1v1 uses single choice and this poll’s title and duration.';
+  const marginSelected = rules.elements.tiebreakTrigger.value === 'margin';
+  $('#tiebreak-margin-field').hidden = sfb7 || wheelEnabled || !marginSelected;
+  $('#tiebreak-margin-help').textContent = sfb7
+    ? sfb7ExactTiebreak(config) ? 'An exact tie for first opens this vote. A tie margin is only used in regular polls.' : 'An exact tie is left to the host to resolve.'
+    : wheelEnabled
+    ? 'After the ranked vote, you can open a top-two 1v1 before the wheel spins.'
+    : !config.autoTiebreak ? 'You can open a top-two 1v1 from the second poll’s results.'
+    : marginSelected && !sfb7 ? 'Example: 41% versus 40% triggers a tiebreaker with a 1-point margin.'
+    : 'A tiebreaker opens automatically when first place is tied.';
+  runoffSpots.hidden = sfb7 || config.wheelAfter === 'first';
   $('#runoff-spots-label').textContent = rankedFinal ? 'Ranked ballot spots' : 'Runoff spots';
   rules.elements.runoffSize.placeholder = rankedFinal ? String(wheelFinalistDefault) : 'Automatic';
   $('#runoff-help').textContent = rankedFinal ? `The top ${config.runoffSize || wheelFinalistDefault} choices advance. Ties at the cutoff advance together.` :
     'Automatically advances 4 from ballots under 15 movies, or 5 from larger ballots. Ties at the cutoff always advance.';
-  ranked.hidden = config.wheelAfter === 'first' && !settingsReview.open;
-  ranked.querySelector('summary').textContent = rankedFinal ? 'Ranked vote' : 'Runoff';
+  ranked.hidden = sfb7 || config.wheelAfter === 'first';
+  ranked.querySelector('h4').textContent = rankedFinal ? 'Ranked vote' : 'Runoff';
   ranked.querySelector('[data-field="type"]').closest('.explained-field').hidden = rankedFinal;
   ranked.querySelector('[data-field="maxOptions"]').closest('.explained-field').hidden = rankedFinal || config.pollSettings[1].type !== 'multi_choice';
   ranked.querySelector('[data-field="maxOptions"]').required = !rankedFinal && config.pollSettings[1].type === 'multi_choice';
   ranked.querySelector('[data-field="maxPoints"]').closest('.explained-field').hidden = rankedFinal || config.pollSettings[1].type !== 'point_assignment';
-  $('#poll-settings-summary').textContent = wheelEnabled ? rankedFinal ? '2 votes + wheel' : '1 vote + wheel' :
-    !config.autoTiebreak ? '2 votes + optional 1v1' : Number(config.tiebreakMargin) > 0 ? `Tie margin ${config.tiebreakMargin}%` : '2 votes + exact tie';
+  $('#poll-settings [data-poll="2"]').hidden = !sfb7 && config.wheelAfter === 'first';
   renderSettingsFlow(config);
   const preset = presets.find(([,from,to]) => String(from) === config.yearFrom && String(to) === config.yearTo);
   $('#year-preset').value = preset ? `${preset[1]}:${preset[2]}` : '';
@@ -902,15 +1264,15 @@ function updateSummary() {
   const genreCount = config.genres.length + config.excludedGenres.length;
   const chosenGenres = [...config.genres,...config.excludedGenres];
   $('#genre-summary').textContent = genreCount ? `${config.excludedGenres.length ? 'NOT: ' : ''}${chosenGenres.slice(0,2).join(', ')}${genreCount > 2 ? ` +${genreCount - 2}` : ''}` : 'Any';
-  $('#exceptions-summary').textContent = config.months && (config.lowVotes !== '' || (config.from && config.to)) ? 'On' : 'Off';
-  $('#lowVotes').disabled = !config.months;
-  $('#low-votes-status').textContent = config.months ? 'Recent showings at or below this vote count can pass the rewatch rule. Older showings already pass.' :
-    'Set a rewatch gap to use this exception.';
+  const rewatchGap = Number(config.months) > 0;
+  $('#exceptions-summary').textContent = rewatchGap && (config.lowVotes !== '' || (config.from && config.to)) ? 'On' : 'Off';
+  $('#rewatch-exception-fields').hidden = !rewatchGap;
+  $('#rewatch-exceptions-off').hidden = rewatchGap;
   if (snapshot?.phase === 'paused') {
     $('#pause-help').textContent = 'Reopening rechecks rejected movies too. Newly eligible requests may exceed the per-viewer limit; host declines stay declined.' +
       (config.autoAt && !marbles && config.ballotMode !== 'people' ? ` At ${config.autoAt} approvals, reopening automatically opens the poll${!snapshot.demo && config.pollShared.broadcast ? ' and posts the link in DGG' : ''}.` : '');
   }
-  const locked = snapshot && !['idle','complete','paused'].includes(snapshot.phase);
+  const locked = snapshot && !['idle','complete'].includes(snapshot.phase);
   const effective = locked ? snapshot.rules : config;
   const demo = snapshot?.demo && !['idle','complete'].includes(snapshot.phase);
   renderRoundRules($('#rule-summary'),effective,demo,true);
@@ -948,7 +1310,7 @@ function renderQueue(state) {
   const choices = marbles ? (state.choices ?? []).map(choice => ({...choice,title:choice.id.slice(7)})) : state.choices ?? [];
   const choicePanel = $('#named-choices');
   const titlesRace = state.rules.marblesMode === 'titles';
-  choicePanel.hidden = (titlesRace || !collecting) && !choices.length;
+  choicePanel.hidden = isSfb7(state.rules) || (titlesRace || !collecting) && !choices.length;
   if (choicePanel.hidden) choicePanel.open = false;
   $('#named-choice-count').textContent = choices.length ? `${choices.length} added` : '';
   $('#named-choice-form').hidden = titlesRace || !collecting;
@@ -1077,6 +1439,8 @@ function updateRequestAge() {
 function nextVoteStep(state) {
   const {phase,rules,polls} = state;
   if (phase === 'tiebreak') return 'Winner or host pick if tied';
+  if (phase === 'first' && allowsRunoffTrailers(rules) && ['before','during'].includes(rules.runoffTrailers)) return 'Review runoff trailers';
+  if (isSfb7(rules)) return phase === 'first' ? 'Shortlist and trailers' : sfb7ExactTiebreak(rules) ? 'Winner or exact-tie vote' : 'Winner';
   if (phase === 'first') {
     if (rules.wheelAfter === 'first' || polls[0]?.demoWheel) return 'Weighted wheel';
     return rules.wheelAfter === 'second' ? 'Ranked vote for the finalists' : 'Runoff if two or more choices advance';
@@ -1192,6 +1556,7 @@ function workflowStatus(state) {
   if (!serverOnline) return 'Local server disconnected. Actions are disabled until it reconnects.';
   if (busy) return ({resume:'Rechecking the queue and applying your rules…', 'add-demo':'Adding sample requests…',
     'prepare-marbles':'Preparing the race lineup…',
+    'sfb7-find-trailers':'Finding and checking trailers for the finalists…',
     'add-demo-five':'Adding samples from the demo bank…',
     'add-host-movie':'Looking up the movie…',
     publish:state.demo ? 'Starting the local demo poll…' : 'Publishing the approved shortlist…',
@@ -1216,9 +1581,16 @@ function workflowStatus(state) {
       ? `The first poll opens automatically at ${state.rules.autoAt} approvals${state.demo ? ' in this demo' : state.rules.pollShared.broadcast ? ' and is posted to DGG chat' : ''}.`
       : state.demo ? 'Use the sample buttons to fill the queue.' : `Viewers can send ${chatRequestUsage(state.rules)} in DGG chat.`);
   }
+  if (isSfb7(state.rules)) {
+    if (state.phase === 'first') return 'The top two titles advance to the SFB7 shortlist.';
+    if (state.phase === 'trailers') return 'Build the shortlist, then play the trailers. The final vote opens when the trailer queue ends.';
+    if (state.phase === 'runoff') return 'The two-minute single-choice final is open.';
+  }
   if (state.phase === 'wheel') return state.wheel?.startedAt != null ? 'Wheel finale in progress.' : 'Start the next spin when you’re ready.';
   if (state.phase === 'first' && (state.rules.wheelAfter === 'first' || (state.rules.wheelAfter === 'off' && state.polls.at(-1)?.demoWheel))) return 'The first vote sets the odds for the weighted wheel.';
   if (state.phase === 'runoff' && state.rules.wheelAfter === 'second') return 'Ranking points set the odds for the weighted wheel.';
+  if (state.phase === 'trailers' && state.sfb7?.kind === 'runoff') return state.sfb7.timing === 'during'
+    ? 'Review the finalist trailers, then open the runoff and play the trailers together.' : 'Review and play the trailers before the runoff opens.';
   const ballotSize = state.polls[0]?.ids.length ?? 0;
   const rankedFinal = state.rules.wheelAfter === 'second';
   const qualifierLimit = state.rules.runoffSize ?? (rankedFinal ? wheelFinalistDefault : null);
@@ -1309,21 +1681,390 @@ $('#open-custom-marbles').addEventListener('click',async () => {
   if (await act({action:'launch-marbles'})) marblesStatus('Opening Marbles on Stream…');
 });
 
+const trailerSourceNames = {tmdb:'TMDB',youtube:'YouTube search',demo:'Built-in demo',manual:'Pasted link'};
+const trailerVolume = $('#sfb7-volume');
+const trailerVolumeValue = $('#sfb7-volume-value');
+let pendingVolume;
+let volumeTimer;
+let volumeSaving = false;
+
+async function saveTrailerVolume() {
+  if (volumeSaving || pendingVolume == null) return;
+  volumeSaving = true;
+  while (pendingVolume != null) {
+    const volume = pendingVolume;
+    pendingVolume = null;
+    try {
+      const updated = await request('/api/action',{action:'trailer-volume',volume});
+      snapshot = {...snapshot,trailerVolume:updated.trailerVolume};
+    } catch (error) {
+      message = error.message;
+      render(snapshot);
+    }
+  }
+  volumeSaving = false;
+}
+trailerVolume.addEventListener('input',() => {
+  pendingVolume = Number(trailerVolume.value);
+  trailerVolumeValue.value = pendingVolume + '%';
+  clearTimeout(volumeTimer);
+  volumeTimer = setTimeout(saveTrailerVolume,140);
+});
+trailerVolume.addEventListener('change',saveTrailerVolume);
+
+let reviewedMovie;
+const reviewPanel = $('#sfb7-review-trailers');
+const previewPanel = $('#sfb7-review-preview');
+const previewPlayer = $('#sfb7-preview-player');
+
+function closeTrailerPreview() {
+  previewPlayer.replaceChildren();
+  previewPanel.hidden = true;
+}
+
+function trailerDuration(seconds) {
+  return Number.isFinite(seconds) ? Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2,'0') : 'Length unavailable';
+}
+
+function imdbTrailerLink(movie) {
+  return /^tt[0-9]+$/.test(movie.imdbId) ? `https://www.imdb.com/title/${movie.imdbId}/videos/`
+    : 'https://www.imdb.com/find/?' + new URLSearchParams({q:[movie.title,movie.year].filter(Boolean).join(' '),s:'tt'});
+}
+
+function renderTrailerReview(entries,unavailable) {
+  reviewPanel.hidden = !entries;
+  if (!entries) {
+    if (!previewPanel.hidden) closeTrailerPreview();
+    reviewedMovie = null;
+    return;
+  }
+  const movie = entries.find(item => item.id === reviewedMovie) ?? entries[0];
+  reviewedMovie = movie.id;
+  const movies = $('#sfb7-review-movies');
+  const moviesKey = JSON.stringify(entries);
+  if (movies.dataset.key !== moviesKey) {
+    movies.dataset.key = moviesKey;
+    movies.replaceChildren(...entries.map(item => {
+      const button = element('button','sfb7-review-film');
+      button.type = 'button';
+      button.dataset.movie = item.id;
+      const copy = element('span');
+      const selected = item.sources.find(option => option.video === item.youtube);
+      const status = item.skipTrailer ? 'Skipped' : item.youtube ? `Ready · ${trailerDuration(selected?.durationSeconds)}` : 'Missing trailer';
+      copy.append(element('strong',null,[item.title,item.year].filter(Boolean).join(' · ')),
+        element('small',null,status));
+      button.append(poster(item),copy);
+      return button;
+    }));
+  }
+  for (const button of movies.children) button.setAttribute('aria-pressed',String(button.dataset.movie === String(movie.id)));
+  const selected = entries.filter(item => item.youtube && !item.skipTrailer);
+  const durations = selected.map(item => item.sources.find(option => option.video === item.youtube)?.durationSeconds);
+  const knownSeconds = durations.reduce((sum,seconds) => sum + (seconds ?? 0),0);
+  const unknown = durations.filter(seconds => !seconds).length;
+  $('#sfb7-review-count').textContent = `${selected.length} of ${entries.length} trailers ready`;
+  const concurrent = snapshot.sfb7?.timing === 'during';
+  const duration = concurrent ? runoffTrailerMinutes(entries,snapshot.rules.pollSettings?.[1]?.duration) : null;
+  $('#trailer-total').textContent = selected.length
+    ? [knownSeconds && trailerDuration(knownSeconds) + ' of trailers',unknown && `${unknown} with unknown runtime`,duration && `Runoff · ${duration} min`].filter(Boolean).join(' · ')
+    : 'No trailers selected';
+  const skip = $('#trailer-review-skip');
+  skip.textContent = movie.skipTrailer ? 'Restore trailer' : 'Skip this trailer';
+  skip.disabled = unavailable;
+  $('#trailer-add-link').disabled = unavailable;
+  $('#sfb7-play').textContent = concurrent && selected.length ? 'Start runoff and play trailers' : 'Play all trailers';
+  $('#sfb7-review-movie-title').textContent = movie.title;
+  $('#sfb7-review-imdb').href = imdbTrailerLink(movie);
+  const options = $('#sfb7-review-options');
+  const key = JSON.stringify([movie.id,movie.sources,movie.lookupIssues]);
+  if (options.dataset.key !== key) {
+    options.dataset.key = key;
+    $('#trailer-custom-url').value = '';
+    options.replaceChildren(...movie.sources.map(option => {
+      const row = element('div','sfb7-review-option');
+      row.dataset.video = option.video;
+      const info = element('div');
+      info.append(element('strong',null,option.title ?? movie.title),
+        element('small',null,[trailerSourceNames[option.source],option.alsoListedOn && trailerSourceNames[option.alsoListedOn],
+          option.channel,trailerDuration(option.durationSeconds),option.definition?.toUpperCase()].filter(Boolean).join(' · ')));
+      const preview = element('button',null,'Preview');
+      const select = element('button',null,'Use trailer');
+      preview.type = select.type = 'button';
+      preview.dataset.preview = select.dataset.select = option.video;
+      row.append(info,preview,select);
+      return row;
+    }));
+    for (const issue of movie.lookupIssues ?? []) options.append(element('p','help',issue));
+    if (!movie.sources.length && !movie.lookupIssues?.length) options.append(element('p','help','No embeddable trailer found for this title.'));
+  }
+  for (const button of options.querySelectorAll('[data-select]')) {
+    const selected = button.dataset.select === movie.youtube;
+    button.setAttribute('aria-pressed',String(selected));
+    button.textContent = selected ? 'Selected' : 'Use trailer';
+    button.disabled = unavailable;
+  }
+  $('#sfb7-play').disabled = unavailable;
+}
+
+$('#sfb7-review-movies').addEventListener('click',event => {
+  const button = event.target.closest('button[data-movie]');
+  if (!button) return;
+  const movie = snapshot.sfb7?.trailerReview?.find(item => String(item.id) === button.dataset.movie);
+  if (!movie || movie.id === reviewedMovie) return;
+  reviewedMovie = movie.id;
+  closeTrailerPreview();
+  renderSfb7(snapshot);
+});
+$('#sfb7-review-options').addEventListener('click',event => {
+  const movie = snapshot.sfb7?.trailerReview?.find(item => item.id === reviewedMovie);
+  const preview = event.target.closest('button[data-preview]');
+  const select = event.target.closest('button[data-select]');
+  if (select && select.getAttribute('aria-pressed') !== 'true') {
+    act({action:'sfb7-review-source',movie:movie?.id,video:select.dataset.select});
+  }
+  if (!preview || !movie) return;
+  const option = movie.sources.find(item => item.video === preview.dataset.preview);
+  if (!option || !/^[a-zA-Z0-9_-]{11}$/.test(option.video)) return;
+  const frame = document.createElement('iframe');
+  frame.src = 'https://www.youtube.com/embed/' + option.video + '?autoplay=1&playsinline=1';
+  frame.title = 'Preview: ' + (option.title ?? movie.title);
+  frame.allow = 'autoplay; fullscreen; encrypted-media';
+  frame.referrerPolicy = 'strict-origin-when-cross-origin';
+  $('#sfb7-preview-title').textContent = movie.title + ' · Preview';
+  previewPlayer.replaceChildren(frame);
+  previewPanel.hidden = false;
+});
+$('#sfb7-close-preview').addEventListener('click',closeTrailerPreview);
+$('#trailer-review-skip').addEventListener('click',() => {
+  const movie = snapshot.sfb7?.trailerReview?.find(item => item.id === reviewedMovie);
+  if (movie) act({action:'trailer-review-skip',movie:movie.id,skip:!movie.skipTrailer});
+});
+const addTrailerLink = () => {
+  const field = $('#trailer-custom-url');
+  if (reviewedMovie != null && field.value.trim()) act({action:'trailer-review-link',movie:reviewedMovie,video:field.value.trim()});
+};
+$('#trailer-add-link').addEventListener('click',addTrailerLink);
+$('#trailer-custom-url').addEventListener('keydown',event => {
+  if (event.key === 'Enter') { event.preventDefault(); addTrailerLink(); }
+});
+
+function renderSfb7(state) {
+  const panel = $('#sfb7-handoff');
+  const round = state.sfb7;
+  const runoff = round?.kind === 'runoff';
+  panel.hidden = !round || (!activeTrailerRound(state.phase,round) &&
+    !(state.phase === 'runoff' && runoff && round.timing === 'during'));
+  if (panel.hidden) { renderTrailerReview(null); return; }
+  $('#sfb7-title').textContent = runoff ? 'Runoff trailers' : 'SFB7 shortlist';
+  $('#trailer-stage-link').href = runoff ? '/trailers?preview' : '/sfb7?preview';
+  $('#trailer-stage-link').textContent = runoff ? 'Preview runoff trailer layout' : 'Preview SFB7 layout';
+  const unavailable = busy || !serverOnline;
+  const movies = state.polls[0].movies;
+  const current = !round.finished && round.queue?.[round.index];
+  const ids = runoff ? round.ballotIds : [...round.chat,round.conductor,...round.wildcards];
+  const status = current ? `Trailer ${round.index + 1} of ${round.queue.length} · ${current.title}` +
+    (sfb7TrailerId(current,state.demo) ? '' : state.demo ? ' · Sample card' : ' · Open IMDb or skip') :
+    round.finished ? 'Trailer stage complete.' : round.loading ? 'Finding trailers…' : round.wheel ? 'Drawing wildcards…' :
+    round.trailerReview ? 'Review the finalists’ trailers before you put the trailer stage on stream.' :
+    runoff || round.wildcards.length ? 'Shortlist ready. Find trailers for all finalists.' :
+    'Choose one title from the first ballot, then spin for the remaining spots.';
+  $('#sfb7-status').textContent = status;
+  const playerStatus = $('#trailer-player-status');
+  const player = current && Date.now() - (round.player?.seenAt ?? 0) < 12_000 ? round.player : null;
+  const playerText = current ? player ? ({
+    ready:'Overlay connected. Waiting for playback.',
+    playing:'Overlay connected. Playing.',
+    waiting:'Overlay is buffering.',
+    blocked:'Autoplay blocked. In OBS, right-click the browser source, choose Interact, then click Play trailer.'
+  })[player.status] : Date.now() - (round.stepStartedAt ?? 0) > 12_000
+    ? 'The trailer source is not responding. Show or refresh it in OBS, or skip this trailer.'
+    : 'Waiting for the playback source. Show it in OBS.' : '';
+  playerStatus.textContent = [playerText,round.notice].filter(Boolean).join(' ');
+  playerStatus.hidden = !playerStatus.textContent;
+  $('#trailer-retry').hidden = !current || player?.status === 'playing';
+  $('#trailer-retry').disabled = unavailable;
+  const list = $('#sfb7-finalists');
+  const key = JSON.stringify([ids,current?.id,state.rules.sfb7Wildcards]);
+  if (list.dataset.key !== key) {
+    list.dataset.key = key;
+    list.replaceChildren(...Array.from({length:runoff ? ids.length : 3 + state.rules.sfb7Wildcards},(_,index) => {
+      const movie = movies.find(movie => movie.id === ids[index]);
+      const row = element('li',current && movie?.id === current.id ? 'sfb7-current' : '');
+      row.append(element('small',null,runoff ? 'Finalist' : index < 2 ? 'Chat' : index === 2 ? 'Conductor' : 'Wildcard'),
+        element('strong',null,movie?.title ?? state.choices?.find(choice => choice.id === ids[index])?.title ?? 'Named choice'));
+      return row;
+    }));
+  }
+  const picker = $('#sfb7-picker');
+  picker.hidden = runoff || !!(round.wheel || round.wildcards.length);
+  if (!picker.hidden) {
+    const choices = $('#sfb7-pick');
+    const eligible = movies.filter(movie => !round.chat.includes(movie.id));
+    const choicesKey = JSON.stringify(eligible.map(({id,title,year,poster}) => [id,title,year,poster]));
+    if (choices.dataset.key !== choicesKey) {
+      choices.dataset.key = choicesKey;
+      choices.replaceChildren(...eligible.map(movie => {
+        const button = element('button','sfb7-pick-card');
+        button.type = 'button';
+        button.dataset.movieId = String(movie.id);
+        const copy = element('span','sfb7-pick-copy');
+        copy.append(element('strong',null,movie.title));
+        if (movie.year) copy.append(element('small',null,String(movie.year)));
+        button.append(poster(movie),copy);
+        return button;
+      }));
+    }
+    for (const button of choices.children) {
+      button.setAttribute('aria-pressed',String(button.dataset.movieId === String(round.conductor)));
+      button.disabled = unavailable;
+    }
+  }
+  $('#sfb7-draw').hidden = picker.hidden;
+  $('#sfb7-draw').disabled = unavailable || round.conductor == null;
+  $('#sfb7-draw').textContent = state.rules.sfb7Wildcards === 2 ? 'Spin for two wildcards' : 'Spin for a wildcard';
+  const findTrailers = $('#sfb7-find-trailers');
+  const shortlistReady = runoff || (!round.wheel && round.wildcards.length === state.rules.sfb7Wildcards);
+  findTrailers.hidden = !!(round.queue || round.wheel || round.trailerReview || round.finished) || !shortlistReady;
+  const finish = $('#trailer-finish');
+  finish.hidden = !shortlistReady || (round.finished && state.phase !== 'trailers');
+  finish.disabled = unavailable;
+  finish.textContent = state.phase === 'runoff' ? 'End trailers' : 'Open vote without trailers';
+  findTrailers.disabled = unavailable || round.loading;
+  findTrailers.textContent = round.loading ? 'Finding trailers…' : 'Find trailers';
+  renderTrailerReview(round.queue ? null : round.trailerReview,unavailable);
+  $('#sfb7-skip').hidden = !current;
+  $('#sfb7-skip').disabled = unavailable;
+  $('#sfb7-skip').textContent = current && round.index === round.queue.length - 1 && state.phase !== 'runoff' ? (runoff ? 'Skip and open runoff' : 'Skip and open final vote') : 'Skip to next trailer';
+  if (pendingVolume == null && !volumeSaving && document.activeElement !== trailerVolume) {
+    trailerVolume.value = state.trailerVolume ?? 100;
+    trailerVolumeValue.value = trailerVolume.value + '%';
+  }
+  trailerVolume.disabled = !serverOnline || state.serverRevision !== serverRevision;
+  const youtube = $('#sfb7-youtube');
+  const video = sfb7TrailerId(current,state.demo);
+  for (const button of panel.querySelectorAll('button[data-seek]')) {
+    button.hidden = !video;
+    button.disabled = unavailable || state.serverRevision !== serverRevision;
+  }
+  youtube.hidden = !video;
+  if (video) youtube.href = 'https://www.youtube.com/watch?v=' + encodeURIComponent(video);
+  const timeline = $('#trailer-timeline');
+  const position = $('#trailer-position');
+  timeline.hidden = !current || !player?.duration || player.position == null;
+  position.disabled = unavailable;
+  if (!timeline.hidden) {
+    position.max = Math.floor(player.duration);
+    if (document.activeElement !== position) position.value = Math.floor(player.position);
+    $('#trailer-time').value = trailerDuration(Number(position.value)) + ' / ' + trailerDuration(Number(position.max));
+  }
+  $('#sfb7-sources').hidden = !current;
+  if (!current) return;
+  const source = current.trailerSource;
+  $('#sfb7-source-current').textContent = video ? `Playing via YouTube · ${trailerSourceNames[source] ?? 'Selected trailer'}` : 'No embedded trailer found';
+  const options = $('#sfb7-source-options');
+  const keySources = JSON.stringify(current.sources ?? []);
+  if (options.dataset.key !== keySources) {
+    options.dataset.key = keySources;
+    options.replaceChildren(...(current.sources ?? []).map(option => {
+      const label = option.title ?? trailerSourceNames[option.source];
+      const button = element('button','sfb7-source-option',label);
+      button.type = 'button';
+      button.dataset.video = option.video;
+      if (option.title) button.title = option.title;
+      return button;
+    }));
+  }
+  for (const button of options.children) {
+    button.setAttribute('aria-pressed',String(button.dataset.video === video));
+    button.disabled = unavailable;
+  }
+  const imdb = $('#sfb7-imdb');
+  const hasId = /^tt[0-9]+$/.test(current.imdbId);
+  imdb.textContent = hasId ? 'IMDb videos · External' : 'Search IMDb · External';
+  imdb.href = imdbTrailerLink(current);
+}
+$('#sfb7-pick').addEventListener('click',event => {
+  const button = event.target.closest('button[data-movie-id]');
+  if (button && !button.disabled && button.getAttribute('aria-pressed') !== 'true') {
+    act({action:'sfb7-conductor',id:button.dataset.movieId});
+  }
+});
+$('#sfb7-draw').addEventListener('click',() => act({action:'sfb7-draw'}));
+$('#sfb7-find-trailers').addEventListener('click',() => act({action:'sfb7-find-trailers'}));
+$('#sfb7-play').addEventListener('click',() => {
+  closeTrailerPreview();
+  act({action:'sfb7-play'});
+});
+$('#sfb7-skip').addEventListener('click',() => act({action:'sfb7-skip',step:snapshot.sfb7?.step}));
+$('#trailer-retry').addEventListener('click',() => act({action:'trailer-retry',step:snapshot.sfb7?.step}));
+$('#trailer-finish').addEventListener('click',() => act({action:'trailer-finish'}));
+$('#sfb7-source-options').addEventListener('click',event => {
+  const button = event.target.closest('button[data-video]');
+  if (button && button.getAttribute('aria-pressed') !== 'true') {
+    act({action:'sfb7-source',step:snapshot.sfb7?.step,video:button.dataset.video});
+  }
+});
+$('.sfb7-controls').addEventListener('click',async event => {
+  const button = event.target.closest('button[data-seek]');
+  if (!button) return;
+  try {
+    await request('/api/action',{action:'sfb7-seek',step:snapshot.sfb7?.step,seconds:Number(button.dataset.seek)});
+  } catch (error) {
+    message = error.message;
+    render(snapshot);
+  }
+});
+
+const workflowNext = $('#workflow-next-action');
+workflowNext.addEventListener('click',() => {
+  const target = $(workflowNext.dataset.target);
+  if (!target || target.disabled || target.hidden) return;
+  if (target.matches('[data-filter],#publish')) target.click();
+  if (target.id !== 'publish') {
+    target.scrollIntoView({block:'center'});
+    target.focus({preventScroll:true});
+  }
+});
+
+function updateWorkflowAction(state) {
+  const review = queueOpen(state) ? state.requests.filter(row => row.status === 'pending').length : 0;
+  const actions = [
+    [review > 0,'[data-filter="pending"]',`Review ${review} ${review === 1 ? 'request' : 'requests'}`],
+    [queueOpen(state),'#publish',$('#publish').textContent],
+    [state.phase === 'trailers','#sfb7-find-trailers','Find finalist trailers'],
+    [state.phase === 'wheel','#spin-wheel','Go to wheel controls']
+  ];
+  const next = actions.find(([enabled,selector]) => enabled && $(selector)?.checkVisibility() && !$(selector).disabled);
+  workflowNext.hidden = !next || busy || !serverOnline;
+  if (next) {
+    workflowNext.dataset.target = next[1];
+    workflowNext.textContent = next[2];
+  }
+}
+
 function render(state) {
+  if (canSaveSetup(state) && state.phase === snapshot?.phase && !setupSaving && savedDraft &&
+      displayedServerRules !== JSON.stringify(state.nextRules ?? state.rules) &&
+      JSON.stringify(currentRules()) === JSON.stringify(savedDraft)) setupFilled = false;
   snapshot = state;
   const error = message || state.error;
   $('#notice').hidden = !error;
   $('#notice').textContent = error;
+  const needsRefresh = state.serverRevision > serverRevision;
   $('#server-update').hidden = state.serverRevision === serverRevision;
+  $('#server-update-message').textContent = needsRefresh
+    ? 'This tab was opened before the app restarted. Refresh it to use the current setup.'
+    : 'The local server is still running the previous version. Restart Conductor’s Booth, then refresh this page.';
+  $('#reload-host').hidden = !needsRefresh;
   const phase = state.phase === 'collecting' && isMarbles(state.rules) && usesNames(state.rules)
-    ? 'Signups open' : phases[state.phase];
+    ? 'Signups open' : state.phase === 'trailers' && state.sfb7?.kind === 'runoff' ? 'Runoff trailers' : phases[state.phase];
   $('#phase').textContent = state.demo ? 'Demo · ' + phase : phase;
   $('#phase').dataset.phase = state.phase;
   $('#workflow-status').textContent = workflowStatus(state);
   $('#chat').textContent = !serverOnline ? 'Local server disconnected' : state.chat === 'connected' ? 'DGG connected' : state.chat === 'busy' ? 'DGG queue busy' : 'Connecting to DGG';
   $('#chat').dataset.online = serverOnline && state.chat === 'connected';
   if (editorPhase !== state.phase && state.phase === 'collecting') filter = 'pending';
-  const archive = ['complete','publish-error','wheel','marbles',...votePhases].includes(state.phase) || state.phase.startsWith('publishing');
+  const archive = ['complete','publish-error','wheel','marbles','trailers',...votePhases].includes(state.phase) || state.phase.startsWith('publishing');
   if (queueArchived !== archive) {
     $('#queue-disclosure').open = !archive;
     queueArchived = archive;
@@ -1333,6 +2074,7 @@ function render(state) {
   renderQueue(state);
   renderPolls(state);
   renderMarblesHandoff(state);
+  renderSfb7(state);
   const matchup = headToHeadChoices(state);
   const matchupPanel = $('#head-to-head-controls');
   matchupPanel.hidden = state.serverRevision !== serverRevision || matchup.length !== 2;
@@ -1345,6 +2087,7 @@ function render(state) {
   $('#spin-wheel').hidden = state.phase !== 'wheel' || state.wheel?.startedAt != null;
   $('#spin-wheel').textContent = state.wheel?.mode === 'elimination' ? 'Spin to eliminate' : 'Spin for the winner';
   $('#spin-wheel').disabled = busy || !serverOnline || state.serverRevision !== serverRevision;
+  updateWorkflowAction(state);
 }
 
 async function act(data) {
@@ -1374,8 +2117,27 @@ async function act(data) {
   }
 }
 
-rules.addEventListener('input',() => {
+rules.addEventListener('click',event => {
+  const preset = event.target.closest('[data-auto-at]');
+  if (!preset || preset.disabled) return;
+  rules.elements.autoAt.value = preset.dataset.autoAt;
+  rules.elements.autoAt.dispatchEvent(new Event('input',{bubbles:true}));
+  rules.elements.autoAt.dispatchEvent(new Event('change',{bubbles:true}));
+});
+
+$('#trailer-position').addEventListener('input',event => {
+  const {value,max} = event.currentTarget;
+  $('#trailer-time').value = trailerDuration(Number(value)) + ' / ' + trailerDuration(Number(max));
+});
+$('#trailer-position').addEventListener('change',event =>
+  act({action:'sfb7-seek',step:snapshot.sfb7?.step,position:Number(event.currentTarget.value)}));
+
+rules.addEventListener('input',event => {
+  if (event.target.name === 'tiebreakTrigger' && event.target.value === 'margin' && !Number(rules.elements.tiebreakMargin.value)) {
+    rules.elements.tiebreakMargin.value = '1';
+  }
   updateSummary();
+  validateSettings();
   scheduleSetupSave();
 });
 rules.addEventListener('change',saveSetup);
@@ -1418,7 +2180,7 @@ function confirmRoundAction(title,copy,button) {
 
 rules.addEventListener('submit',async event => {
   event.preventDefault();
-  if (!snapshot || !serverOnline || settingsReview.open) return;
+  if (!snapshot || !serverOnline || snapshot.serverRevision !== serverRevision || settingsReview.open || !validateSettings(true)) return;
   const action = snapshot.phase === 'paused' ? 'resume' : event.submitter?.id === 'start-demo' ? 'start-demo' : 'start';
   if (action !== 'resume' && (snapshot.race || snapshot.polls.length || snapshot.requests.some(row => action === 'start-demo' || !row.staged))) {
     if (!await confirmRoundAction('Start a new round?',action === 'start-demo'
@@ -1427,7 +2189,7 @@ rules.addEventListener('submit',async event => {
   }
   act({action,rules:currentRules()});
 });
-$('#connect-dink').addEventListener('click',openApiSettings);
+$('#connect-required-key').addEventListener('click',openApiSettings);
 $('#pause').addEventListener('click',async () => {
   if (await act({action:'pause'})) $('#review-all-settings').click();
 });
@@ -1458,7 +2220,16 @@ $('#prepare-round').addEventListener('click', async () => {
     `Clear ${queueCount} and the history for ${pollCount}, then return to setup. Your saved settings will be kept.`,'Clear round')) return;
   await returnToSetup('prepare-round');
 });
-$('#restore-defaults').addEventListener('click',() => act({action:'restore-defaults'}));
+$('#restore-defaults').addEventListener('click',() => {
+  if (snapshot?.phase !== 'paused') return act({action:'restore-defaults'});
+  const baseline = savedDraft;
+  const {marblesMode,ballotMode,blindBooking} = snapshot.rules;
+  const wheelAfter = marblesMode === 'off' && ballotMode === 'people' ? peopleChoiceDefaults.wheelAfter : defaults.wheelAfter;
+  setupFilled = false;
+  renderSetup({...snapshot,nextRules:{...defaults,marblesMode,ballotMode,blindBooking,wheelAfter,peopleChoicePrevious}});
+  savedDraft = baseline;
+  updateDraftSummary(currentRules());
+});
 $('#add-demo').addEventListener('click',() => act({action:'add-demo'}));
 $('#add-demo-five').addEventListener('click',() => act({action:'add-demo-five'}));
 demoSettingsForm.elements.sampleHistory.addEventListener('change',event => {
@@ -1476,6 +2247,18 @@ demoChatForm.addEventListener('submit',async event => {
 });
 $('#close-demo-vote').addEventListener('click',() => act({action:'close-demo-vote'}));
 $('#end-demo').addEventListener('click',() => returnToSetup(snapshot.phase === 'complete' ? 'prepare-round' : 'stop'));
+apiKeysForm.addEventListener('click',async event => {
+  const check = event.target.closest('[data-test-key]');
+  if (!check) return;
+  const service = check.dataset.testKey;
+  apiFeedback.hidden = false;
+  apiFeedback.dataset.error = 'false';
+  apiFeedback.textContent = 'Checking connection…';
+  const ok = await act({action:'test-key',service});
+  const result = snapshot.keyChecks?.[service];
+  apiFeedback.dataset.error = String(!ok || !result?.verified);
+  apiFeedback.textContent = ok && result?.verified ? 'Connection verified.' : result?.message || message || 'Connection could not be verified.';
+});
 apiKeysForm.addEventListener('submit',async event => {
   event.preventDefault();
   const form = event.currentTarget;
@@ -1517,6 +2300,10 @@ $('#spin-wheel').addEventListener('click',() => {
 });
 wheelSoundToggle.addEventListener('change',enableWheelAudio);
 $('#stop').addEventListener('click',() => act({action:'close-suggestions'}));
+$('#retry-results').addEventListener('click',() => act({action:'retry-results'}));
+$('#end-without-results').addEventListener('click',() => {
+  if (window.confirm('End this round without a winner?')) act({action:'end-without-results'});
+});
 $('#reopen-suggestions').addEventListener('click',async () => {
   const {rules,requests,demo} = snapshot;
   if (!isMarbles(rules) && rules.ballotMode !== 'people' && rules.autoAt && requests.filter(row => row.status === 'approved').length >= rules.autoAt &&
@@ -1543,6 +2330,11 @@ async function refresh() {
       if (!busy) {
         const reconnecting = !serverOnline;
         serverOnline = true;
+        if (state.serverRevision > serverRevision && ['idle','complete'].includes(state.phase) && !settingsReview.open && !apiDialog.open &&
+            (!savedDraft || JSON.stringify(currentRules()) === JSON.stringify(savedDraft))) {
+          location.reload();
+          return;
+        }
         if (state !== lastPolledState || !snapshot || reconnecting) {
           lastPolledState = state;
           render(state);
@@ -1559,4 +2351,5 @@ async function refresh() {
   }
   setTimeout(refresh, 1000);
 }
+$('#reload-host').addEventListener('click',() => location.reload());
 refresh();

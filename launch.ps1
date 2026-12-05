@@ -1,4 +1,4 @@
-param([switch]$NoBrowser)
+param([switch]$NoBrowser, [switch]$PrintUrl)
 $ErrorActionPreference = 'Stop'
 $project = $PSScriptRoot
 function Test-MovieServer {
@@ -38,6 +38,7 @@ try {
         throw 'Set PORT to a number between 1024 and 65535.'
     }
     $url = "http://127.0.0.1:$port"
+    if ($PrintUrl) { Write-Output $url; return }
 
     if (Test-MovieServer) {
         if (-not $NoBrowser) { Start-Process "$url/" }

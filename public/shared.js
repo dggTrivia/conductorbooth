@@ -1,10 +1,43 @@
-export const serverRevision = 31;
+export const serverRevision = 47;
 export const movieFrameRate = 24000 / 1001;
 export const movieFrameMs = 1000 / movieFrameRate;
 export const brandName = 'Conductor’s Booth';
 export const mediaModes = {movie:'Movies only', mixed:'Movies and TV shows', tv:'TV shows only'};
-export const marblesModes = {off:'DinkDonk polls', titles:'Marbles · Approved titles', play:'Marbles · !play signups'};
-export const isMarbles = rules => !!rules?.marblesMode && rules.marblesMode !== 'off';
+export const marblesModes = {off:'DinkDonk polls', sfb7:'SFB7 · Trailers and final vote', titles:'Marbles · Approved titles', play:'Marbles · !play signups'};
+export const isSfb7 = rules => rules?.marblesMode === 'sfb7';
+export const sfb7FirstVoteTypes = ['single_choice','multi_choice'];
+export function sfb7FirstVoteType(rules) {
+  const type = rules.sfb7FirstVoteType ?? rules.pollSettings?.[0]?.type;
+  return sfb7FirstVoteTypes.includes(type) ? type : 'multi_choice';
+}
+export const sfb7ExactTiebreak = rules => rules.sfb7AutoTiebreak ?? rules.autoTiebreak ?? true;
+export const sfb7UsesMainLayout = ({rules,phase,polls}) => isSfb7(rules) &&
+  (['idle','collecting','reviewing','paused','publishing','runoff','tiebreak'].includes(phase) ||
+    (phase === 'publish-error' && !polls.length));
+
+const demoTrailerIds = {
+  1091:'F2XmJFmDyb0', // The Thing
+  348:'EI8fv1wWrQs', // Alien
+  218:'nGrW-OR2uDk', // The Terminator
+  680:'s7EdQ4FqbhY', // Pulp Fiction
+  550:'dfeUzm6KF4g', // Fight Club
+  27205:'Qwe6qXFTdgc' // Inception
+};
+
+export const sfb7TrailerId = (movie,demo) => movie?.youtube ?? (demo ? demoTrailerIds[movie?.id] : null);
+export const isMarbles = rules => ['titles','play','choices'].includes(rules?.marblesMode);
+export const allowsRunoffTrailers = rules => !isMarbles(rules) && !isSfb7(rules) &&
+  rules?.ballotMode !== 'people' && !rules?.blindBooking && rules?.wheelAfter !== 'first';
+export const activeTrailerRound = (phase,round) => phase === 'trailers' ||
+  (phase === 'runoff' && round?.timing === 'during' && !!round.queue && !round.finished);
+export function runoffTrailerMinutes(entries,configured = 2) {
+  const seconds = entries.reduce((sum,entry) => {
+    if (entry.skipTrailer || !entry.youtube) return sum;
+    const selected = entry.sources?.find(option => option.video === entry.youtube);
+    return sum + (selected?.durationSeconds ?? 120);
+  },0);
+  return Math.max(5,configured,Math.ceil((seconds + 60) / 60));
+}
 export const usesNames = rules => isMarbles(rules) ? rules.marblesMode !== 'titles' : rules?.ballotMode === 'people';
 export function requestCommands(rules, tvRequestCommand) {
   if (isMarbles(rules) && usesNames(rules)) return [{name:'!play',hint:''}];
@@ -38,6 +71,7 @@ export const pollDefaults = [
   {title:'', type:'instant_runoff', duration:2, maxOptions:6, maxPoints:null},
   {title:'', type:'single_choice', duration:2, maxOptions:6, maxPoints:null}
 ];
+export const peopleChoiceDefaults = {wheelAfter:'first',firstVoteType:'multi_choice',wheelSize:10};
 export const blindClueDefaults = {genre:true,runtime:true,score:true,language:true,certification:true,keywords:true,decade:false};
 export function blindClueSettings(rules) {
   return Object.fromEntries(Object.entries(blindClueDefaults).map(([key,defaultValue]) => {
@@ -47,21 +81,38 @@ export function blindClueSettings(rules) {
 }
 export const defaults = {
   mode: 'manual', genres: [], excludedGenres: [], genreMatch: 'any', runtime: null, months: null,
-  from: '', to: '', zone: 'UTC', lowVotes: null, maxShowings: null, perPerson: 1, autoAt: null,
-  yearFrom:null, yearTo:null, runoffSize:null, autoTiebreak:true, tiebreakMargin:0, mediaMode:'movie',
-  pollShared:pollSharedDefaults, pollSettings:pollDefaults, ballotMode:'movies', marblesMode:'off', wheelAfter:'off', wheelMode:'winner', wheelSize:null,
+  from: '', to: '', zone: 'UTC', lowVotes: null, maxShowings: null, perPerson: 1, autoAt: 20,
+  yearFrom:null, yearTo:null, runoffSize:null, runoffTrailers:'off', autoTiebreak:true, tiebreakMargin:0, mediaMode:'movie',
+  pollShared:pollSharedDefaults, pollSettings:pollDefaults, ballotMode:'movies', marblesMode:'off', sfb7Wildcards:1, wheelAfter:'off', wheelMode:'winner', wheelSize:null,
   blindBooking:false, blindClues:blindClueDefaults
 };
 
 export const wheelModes = {winner:'First spin wins',elimination:'Last one standing wins'};
 export const wheelFinalistDefault = 7;
+export function wheelSpinRange(mode,entries) {
+  if (mode !== 'elimination') return [15_000,25_000];
+  if (entries >= 6) return [2_500,3_600];
+  if (entries > 2) return [4_500,6_500];
+  return [13_000,18_000];
+}
 export const wheelWeight = (entry, mode) => mode === 'elimination' ? 1 / entry.votes : entry.votes;
+
+export function wheelLandingTurn({entries,mode,targetId,winnerId}) {
+  const selected = mode === 'elimination' ? targetId : winnerId;
+  const index = entries.findIndex(entry => entry.id === selected);
+  if (index < 0) return 0;
+  const weights = entries.map(entry => wheelWeight(entry,mode));
+  const total = weights.reduce((sum,weight) => sum + weight,0);
+  const preceding = weights.slice(0,index).reduce((sum,weight) => sum + weight,0);
+  return 1 - (preceding + weights[index] / 2) / total;
+}
 
 export function runoffCount(ballotSize, override) {
   return override ?? (ballotSize < 15 ? 4 : 5);
 }
 
 export function headToHeadChoices(state) {
+  if (isSfb7(state.rules)) return [];
   if (state.polls.length !== 2 || (state.phase !== 'complete' && (state.phase !== 'wheel' || state.wheel?.startedAt != null))) return [];
   const options = state.polls[1].results?.options ?? [];
   return options.length >= 2 ? options.slice(0,2) : [];
@@ -214,6 +265,54 @@ function drawWheelTitle(ctx, title, index, middle, span) {
   ctx.restore();
 }
 
+export function createWheelAudio(enabled = () => true) {
+  let wheelAudio;
+  const sound = {
+    click() {
+      const at = wheelAudio?.currentTime ?? 0;
+      wheelTone('triangle',740,240,at,.028,.075);
+      wheelTone('sine',1900,1150,at,.013,.029);
+    },
+    land(eliminated) {
+      const at = wheelAudio?.currentTime ?? 0;
+      wheelTone('triangle',210,90,at,.13,.13);
+      if (eliminated) {
+        wheelTone('triangle',370,195,at + .045,.21,.08);
+        return;
+      }
+      for (const [index,note] of [523.25,659.25,783.99,1046.5].entries()) {
+        wheelTone('sine',note,note,at + .035 + index * .065,.34 - index * .035,.072);
+      }
+    }
+  };
+  function wheelTone(type,startHz,endHz,at,duration,volume) {
+    if (!enabled() || wheelAudio?.state !== 'running') return;
+    const voice = wheelAudio.createOscillator();
+    const envelope = wheelAudio.createGain();
+    voice.type = type;
+    voice.frequency.setValueAtTime(startHz,at);
+    voice.frequency.exponentialRampToValueAtTime(endHz,at + duration);
+    envelope.gain.setValueAtTime(.0001,at);
+    envelope.gain.exponentialRampToValueAtTime(volume,at + .004);
+    envelope.gain.exponentialRampToValueAtTime(.0001,at + duration);
+    voice.connect(envelope).connect(wheelAudio.destination);
+    voice.onended = () => { voice.disconnect(); envelope.disconnect(); };
+    voice.start(at);
+    voice.stop(at + duration);
+  }
+  async function enable() {
+    if (!enabled() || !globalThis.AudioContext) return;
+    try {
+      wheelAudio ??= new AudioContext();
+      await wheelAudio.resume();
+    } catch {
+      // Audio may be unavailable in an embedded browser. The spin can still run.
+    }
+  }
+
+  return {...sound,enable,isPlaying:() => wheelAudio?.state === 'running'};
+}
+
 export function renderWeightedWheel(panel, state, sound) {
   const wheel = state.wheel;
   const wasHidden = panel.hidden;
@@ -223,20 +322,21 @@ export function renderWeightedWheel(panel, state, sound) {
   if (!wasHidden && panel.dataset.wheel === key) return;
   panel.dataset.wheel = key;
   const eliminating = wheel.mode === 'elimination';
+  const wildcard = wheel.purpose === 'wildcard';
   const targetId = eliminating ? wheel.targetId : wheel.winnerId;
   const total = wheel.entries.reduce((sum,entry) => sum + wheelWeight(entry,wheel.mode),0);
+  const startTurn = wheel.startTurn ?? 0;
   const canvas = element('canvas','wheel-disc');
+  canvas.style.transform = `rotate(${startTurn}turn)`;
   canvas.width = canvas.height = 600;
   canvas.setAttribute('aria-hidden','true');
   const ctx = canvas.getContext('2d');
   const list = element('ol','wheel-odds');
   let angle = 0;
-  let target = 0;
   wheel.entries.forEach((entry,index) => {
     const fraction = wheelWeight(entry,wheel.mode) / total;
     const span = fraction * 2 * Math.PI;
     const middle = angle + span / 2;
-    if (entry.id === targetId) target = (1 - middle / (2 * Math.PI)) % 1;
     ctx.beginPath();
     ctx.moveTo(300,300);
     ctx.arc(300,300,293,angle - Math.PI / 2,angle + span - Math.PI / 2);
@@ -274,19 +374,22 @@ export function renderWeightedWheel(panel, state, sound) {
   const status = element('p','wheel-status',wheel.startedAt != null ? 'Get ready…' :
     wheel.lastEliminated ? `${wheel.lastEliminated} is out. ${wheel.entries.length} left.` : 'Ready to spin');
   status.setAttribute('role','status');
-  const guide = eliminating ? `Each spin eliminates one choice. More ${wheel.unit} means a smaller slice and a better chance of staying in.` :
+  const guide = wildcard ? 'Each remaining title has the same chance to advance.' : eliminating ? `Each spin eliminates one choice. More ${wheel.unit} means a smaller slice and a better chance of staying in.` :
     `One spin picks the winner. More ${wheel.unit} means a bigger slice.`;
-  const odds = element('p','wheel-odds-label',eliminating ? 'Chance of going out' : 'Chance of winning');
+  const odds = element('p','wheel-odds-label',wildcard ? 'Chance of advancing' : eliminating ? 'Chance of going out' : 'Chance of winning');
   list.setAttribute('aria-label',odds.textContent);
-  copy.append(element('h2',null,wheelModes[wheel.mode] ?? wheelModes.winner),element('p','wheel-guide',guide),status,odds,list);
+  copy.append(element('h2',null,wildcard ? 'Wildcard selection' : wheelModes[wheel.mode] ?? wheelModes.winner),element('p','wheel-guide',guide),status,odds,list);
   panel.replaceChildren(art,copy);
   if (wheel.startedAt == null) return;
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   const initialTime = Date.now();
   const initialFrame = performance.now();
   const duration = wheel.endAt - wheel.startedAt;
-  const fullTurns = Math.max(5,Math.round(duration / 1250));
-  let lastPeg = 0;
+  const quickElimination = eliminating && wheel.entries.length >= 6 && duration <= wheelSpinRange('elimination',wheel.entries.length)[1];
+  const fullTurns = quickElimination ? Math.round(duration / 450) : Math.max(3,Math.round(duration / 1250));
+  const landingTurn = wheelLandingTurn(wheel);
+  const travel = fullTurns + ((landingTurn - startTurn + 1) % 1);
+  let lastPeg = Math.floor(startTurn * wheelPegs);
   let lastVisualFrame = -1;
   let lastBeat = -Infinity;
   let pointerMotion;
@@ -295,14 +398,14 @@ export function renderWeightedWheel(panel, state, sound) {
     const elapsed = initialTime + timestamp - initialFrame - wheel.startedAt;
     const t = Math.max(0,Math.min(1,elapsed / duration));
     // Ease in for the release, then coast gently to the selected slice.
-    const turns = (fullTurns + target) * (1 - (1 - t) ** 4 * (1 + 4 * t));
+    const turns = startTurn + travel * (1 - (1 - t) ** 4 * (1 + 4 * t));
     const visualFrame = Math.floor(Math.max(0,elapsed) / movieFrameMs);
     if (t === 1 || (!reduced.matches && visualFrame !== lastVisualFrame)) {
       canvas.style.transform = `rotate(${turns}turn)`;
       lastVisualFrame = visualFrame;
     }
     const peg = Math.floor(turns * wheelPegs);
-    if (t > 0 && status.textContent === 'Get ready…') status.textContent = eliminating ? 'Spinning to eliminate…' : 'Spinning for the winner…';
+    if (t > 0 && status.textContent === 'Get ready…') status.textContent = wildcard ? 'Drawing a wildcard…' : eliminating ? 'Spinning to eliminate…' : 'Spinning for the winner…';
     if (peg !== lastPeg && t < 1 && timestamp - lastBeat > 34) {
       lastBeat = timestamp;
       sound?.click();
@@ -321,7 +424,7 @@ export function renderWeightedWheel(panel, state, sound) {
       art.classList.add('wheel-landed');
       list.children[selectedIndex]?.classList.add(eliminating ? 'wheel-eliminated' : 'wheel-selected');
       const survivor = eliminating && wheel.entries.length === 2 ? wheel.entries.find(entry => entry.id !== targetId) : null;
-      status.textContent = survivor ? `${survivor.title} wins!` : selected ? `${selected.title} ${eliminating ? 'is out' : 'wins!'}` : 'Spin complete';
+      status.textContent = survivor ? `${survivor.title} wins!` : selected ? `${selected.title} ${wildcard ? 'advances' : eliminating ? 'is out' : 'wins!'}` : 'Spin complete';
       if (elapsed - duration < 350) sound?.land(eliminating && !survivor);
     }
   }
@@ -474,7 +577,7 @@ export function renderResultRows(container,summary,otherLabel = '') {
 }
 
 export const statuses = {approved:'Approved', pending:'In review', looking:'Checking', rejected:'Rejected'};
-export const phases = {idle:'Setup', collecting:'Taking requests', reviewing:'Suggestions closed', paused:'Suggestions paused', marbles:'Race prepared', publishing:'Publishing', first:'First vote', wheel:'Weighted wheel',
+export const phases = {idle:'Setup', collecting:'Taking requests', reviewing:'Suggestions closed', paused:'Suggestions paused', marbles:'Race prepared', trailers:'SFB7 · Shortlist and trailers', publishing:'Publishing', first:'First vote', wheel:'Weighted wheel',
   'publishing-runoff':'Publishing runoff', runoff:'Runoff', 'publishing-tiebreak':'Publishing tiebreaker',
   tiebreak:'Tiebreaker', 'publish-error':'Publication paused', complete:'Complete'};
 

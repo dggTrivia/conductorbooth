@@ -17,6 +17,7 @@ $appFiles = @(
     'rules.js', 'session.js', 'integrations.js', 'blind-booking.js', 'public-movies.js',
     'demo.js', 'demo-bank.js', 'showcase.js', 'start.bat', 'launch.ps1', 'public/index.html',
     'public/overlay.html', 'public/style.css', 'public/host.js', 'public/overlay.js',
+    'public/sfb7.html', 'public/sfb7.js', 'public/sfb7.css',
     'public/shared.js', 'public/showcase.html', 'public/showcase.js', 'public/showcase.css',
     'docs/screenshots/download-windows.png', 'docs/screenshots/host.png',
     'docs/screenshots/default-requests.png', 'docs/screenshots/default-runoff.png',

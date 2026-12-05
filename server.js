@@ -21,6 +21,7 @@ const origin = `http://${host}:${port}`;
 const {read,save} = openPrivateStore(new URL('./',import.meta.url));
 
 let keys = read('keys.json', {});
+let keyChecks = {};
 let preferences = read('preferences.json', {});
 const canLaunchMarblesExe = process.platform === 'win32';
 const marblesExecutables = new Set(['marblesonstream.exe','marblesonstream-win64-shipping.exe']);
@@ -54,9 +55,10 @@ async function launchMarblesExe(path) {
     });
   });
 }
-const credentials = () => ({dink:keys.dink || process.env.DINKDONK_API_KEY, tmdb:keys.tmdb || process.env.TMDB_TOKEN});
+const credentials = () => ({dink:keys.dink || process.env.DINKDONK_API_KEY, tmdb:keys.tmdb || process.env.TMDB_TOKEN,
+  youtube:keys.youtube || process.env.YOUTUBE_API_KEY});
 const api = integrations(credentials);
-const session = createSession(api, read('session.json', null), data => save('session.json', data));
+const session = createSession(api, read('session.json', null), data => save('session.json', data), Date.now, {backgroundPublication:true});
 let chat = 'connecting';
 let reconnect = 1000;
 let queued = 0;
@@ -64,10 +66,24 @@ const seen = new Map();
 const assets = {
   '/':['index.html','text/html'], '/overlay':['overlay.html','text/html'],
   '/showcase':['showcase.html','text/html'], '/showcase/overlay':['overlay.html','text/html'],
+  '/sfb7/requests':['overlay.html','text/html'],
   '/showcase.js':['showcase.js','text/javascript'], '/showcase.css':['showcase.css','text/css'],
   '/style.css':['style.css','text/css'], '/host.js':['host.js','text/javascript'],
-  '/overlay.js':['overlay.js','text/javascript'], '/shared.js':['shared.js','text/javascript']
+  '/overlay.js':['overlay.js','text/javascript'],
+  '/sfb7':['sfb7.html','text/html'], '/trailers':['sfb7.html','text/html'], '/showcase/sfb7':['sfb7.html','text/html'], '/sfb7.js':['sfb7.js','text/javascript'],
+  '/sfb7.css':['sfb7.css','text/css'], '/shared.js':['shared.js','text/javascript']
 };
+// Keep a matching asset set available if the project is updated during a round.
+const startupAssets = new Map();
+for (const [file] of Object.values(assets)) {
+  if (!startupAssets.has(file)) startupAssets.set(file,readFileSync(new URL('./public/' + file, import.meta.url)));
+}
+function publicAsset(file) {
+  const shared = readFileSync(new URL('./public/shared.js', import.meta.url));
+  const diskRevision = Number(/^export const serverRevision = (\d+);/m.exec(shared.toString())?.[1]);
+  if (diskRevision !== serverRevision) return startupAssets.get(file);
+  return file === 'shared.js' ? shared : readFileSync(new URL('./public/' + file, import.meta.url));
+}
 
 function connectChat() {
   const socket = new WebSocket('wss://chat.destiny.gg/ws');
@@ -131,8 +147,9 @@ let stateRevision = 0;
 function sendState(request,response,overlay) {
   let cached = stateResponses.get(overlay);
   const state = session.state;
-  if (!cached || cached.state !== state || (!overlay && (cached.chat !== chat || cached.keys !== keys || cached.preferences !== preferences))) {
-    cached = {state,chat,keys,preferences,etag:'"' + stateEpoch + '-' + ++stateRevision + '"',body:JSON.stringify(view(overlay))};
+  if (!cached || cached.state !== state || cached.preferences?.trailerVolume !== preferences.trailerVolume ||
+      (!overlay && (cached.chat !== chat || cached.keys !== keys || cached.keyChecks !== keyChecks || cached.preferences !== preferences))) {
+    cached = {state,chat,keys,keyChecks,preferences,etag:'"' + stateEpoch + '-' + ++stateRevision + '"',body:JSON.stringify(view(overlay))};
     stateResponses.set(overlay,cached);
   }
   const headers = {'Cache-Control':'private, no-cache','ETag':cached.etag};
@@ -150,6 +167,9 @@ function view(overlay = false) {
   const choices = (session.state.choiceIds ?? []).map(namedChoice);
   const wheel = session.state.wheel ?? null;
   const race = session.state.race ?? null;
+  const savedSfb7 = session.state.sfb7;
+  const sfb7 = savedSfb7 && overlay ? {...savedSfb7,trailerReview:undefined} : savedSfb7 ?? null;
+  const trailerVolume = preferences.trailerVolume ?? 100;
   const names = (session.state.choiceIds ?? []).slice(-20).map(id => id.slice(7));
   const marbles = isMarbles(rules) ? {count:choices.length,recent:names,racers:race?.entries.length ?? null,started:race?.started === true} : null;
   const roundRules = {...rules,pollShared:sharedPollSettings(rules),pollSettings:rules.pollSettings ?? pollDefaults};
@@ -160,34 +180,40 @@ function view(overlay = false) {
         yearFrom,yearTo,genres,excludedGenres,runtime,months,from,to,zone,lowVotes,maxShowings},
         ...blindOverlay({phase,requests,polls,winner,winners,wheel})};
     }
-    return {phase,demo,tvRequestCommand:true,polls,winner:marbles ? null : winner,winners:marbles ? [] : winners,choices:marbles ? [] : choices,wheel,marbles,rules:roundRules,includeConductorsChoice:!!session.state.includeConductorsChoice,requests:(usesNames(rules) ? [] : requests).filter(row =>
+    return {phase,demo,tvRequestCommand:true,polls,sfb7,trailerVolume,winner:marbles ? null : winner,winners:marbles ? [] : winners,choices:marbles ? [] : choices,wheel,marbles,rules:roundRules,includeConductorsChoice:!!session.state.includeConductorsChoice,requests:(usesNames(rules) ? [] : requests).filter(row =>
       ['approved','pending','rejected','looking'].includes(row.status)).map(({id,status,movie,query,user,reason,hostAdded,hostOverride}) => ({
         id,status,movie,query,user:hostAdded || hostOverride ? 'Bot' : user,reason
       }))};
   }
   const ready = credentials();
   return {serverRevision,appVersion:manifest.version,phase,demo,demoControls:demo ? session.state.demoOptions ?? demoDefaults : null,
-    tvRequestCommand:true,choices,wheel,race,includeConductorsChoice:!!session.state.includeConductorsChoice,
+    tvRequestCommand:true,choices,wheel,race,sfb7,trailerVolume,includeConductorsChoice:!!session.state.includeConductorsChoice,
     demoRemaining:demo ? availableDemoEntries(session.state).length : 0,
     requests, polls, winner,winners, rules:roundRules, nextRules:session.state.nextRules ?? null, genres, error, uncertain, chat,
+    checkingBallot:!!session.state.checkingBallot,resultsError:!!session.state.resultsError,
     marblesLauncher:{custom:canLaunchMarblesExe,exe:preferences.marblesExe ?? ''},
-    keys:{dink:!!ready.dink,tmdb:!!ready.tmdb}};
+    keys:{dink:!!ready.dink,tmdb:!!ready.tmdb,youtube:!!ready.youtube},keyChecks,
+    keySources:Object.fromEntries(['dink','tmdb','youtube'].map(name => [name,keys[name] ? 'saved' : ready[name] ? 'environment' : null]))};
 }
 
 const server = createServer(async (request, response) => {
   response.setHeader('X-Content-Type-Options', 'nosniff');
-  response.setHeader('Referrer-Policy','no-referrer');
   const path = request.url?.split('?')[0];
-  const ancestors = path === '/showcase/overlay' ? "'self'" : "'none'";
-  response.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' https://image.tmdb.org; frame-ancestors "+ancestors+"; base-uri 'none'; form-action 'self'");
-  if (![host + ':' + port, 'localhost:' + port].includes(request.headers.host)) {
+  response.setHeader('Referrer-Policy',['/','/sfb7','/trailers'].includes(path) ? 'strict-origin-when-cross-origin' : 'no-referrer');
+  const trailerPolicy = ['/sfb7','/trailers'].includes(path)
+    ? "; script-src 'self' https://www.youtube.com https://s.ytimg.com; frame-src https://www.youtube.com" + (path === '/sfb7' ? " 'self'" : '')
+    : path === '/' ? '; frame-src https://www.youtube.com' : '';
+  const ancestors = ['/showcase/overlay','/showcase/sfb7','/sfb7/requests'].includes(path) ? "'self'" : "'none'";
+  response.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' https://image.tmdb.org; frame-ancestors "+ancestors+"; base-uri 'none'; form-action 'self'"+trailerPolicy);
+  const localHosts = [host, 'localhost', 'conductorbooth.localhost'].map(name => name + ':' + port);
+  if (!localHosts.includes(request.headers.host)) {
     return json(response, 403, {error:'Use the local address.'});
   }
   try {
     if (request.method === 'GET' && Object.hasOwn(assets,path)) {
       const [file, type] = assets[path];
       response.writeHead(200, {'Content-Type':type + '; charset=utf-8','Cache-Control':'no-store'});
-      return response.end(readFileSync(new URL('./public/' + file, import.meta.url)));
+      return response.end(publicAsset(file));
     }
     if (request.method === 'GET' && path === '/api/marbles.csv') {
       const race = session.state.race;
@@ -202,22 +228,38 @@ const server = createServer(async (request, response) => {
       return json(response,200,showcaseSample(new URL(request.url,origin).searchParams));
     }
     if (request.method !== 'POST' || path !== '/api/action') return json(response, 404, {error:'Not found.'});
-    if (![origin, `http://localhost:${port}`].includes(request.headers.origin)) {
+    if (!localHosts.map(name => 'http://' + name).includes(request.headers.origin)) {
       return json(response, 403, {error:'Open the host page locally.'});
     }
     const input = await body(request);
     switch (input.action) {
       case 'keys': {
-        if (!['idle','complete','publish-error'].includes(session.state.phase)) throw new Error('Finish the round before changing credentials.');
+        if (!session.state.resultsError && !['idle','complete','publish-error'].includes(session.state.phase)) throw new Error('Finish the round before changing credentials.');
         const next = {...keys};
-        for (const name of ['dink','tmdb']) {
+        for (const name of ['dink','tmdb','youtube']) {
           if (typeof input[name] !== 'string' || !input[name].trim()) continue;
           const key = input[name].trim();
           if (/\s/.test(key) || key.length > 4096) throw new Error('Paste the key or token by itself, without any spaces.');
           next[name] = key;
         }
         save('keys.json', next);
+        keyChecks = Object.fromEntries(Object.entries(keyChecks).filter(([name]) => next[name] === keys[name]));
         keys = next;
+        break;
+      }
+      case 'test-key': {
+        const name = input.service;
+        if (!['dink','tmdb','youtube'].includes(name)) throw new Error('Unknown API connection.');
+        if (process.env.CONDUCTORS_BOOTH_OFFLINE === '1') throw new Error('Connection checks are unavailable in the offline test server.');
+        const checkedKey = credentials()[name];
+        let result;
+        try {
+          await api.testConnection(name);
+          result = {verified:true};
+        } catch (error) {
+          result = {verified:false,message:error.message};
+        }
+        if (credentials()[name] === checkedKey) keyChecks = {...keyChecks,[name]:result};
         break;
       }
       case 'start': await session.start(input.rules); break;
@@ -246,10 +288,31 @@ const server = createServer(async (request, response) => {
       case 'conductors-choice': await session.setConductorsChoice(input.enabled); break;
       case 'add-choice': await session.addChoice(input.username); break;
       case 'remove-choice': await session.removeChoice(input.id); break;
+      case 'sfb7-conductor': await session.setSfb7Conductor(input.id); break;
+      case 'sfb7-draw': await session.drawSfb7(); break;
+      case 'sfb7-find-trailers': await session.prepareSfb7Trailers(); break;
+      case 'sfb7-review-source': await session.selectSfb7ReviewTrailer(input.movie,input.video); break;
+      case 'sfb7-play': await session.playSfb7(); break;
+      case 'sfb7-seek': await session.seekSfb7(input.step,input.seconds,input.position); break;
+      case 'sfb7-source': await session.selectSfb7Trailer(input.step,input.video); break;
+      case 'trailer-volume': {
+        if (!Number.isInteger(input.volume) || input.volume < 0 || input.volume > 100) throw new Error('Set trailer volume between 0 and 100.');
+        const next = {...preferences,trailerVolume:input.volume};
+        save('preferences.json',next);
+        preferences = next;
+        break;
+      }
+      case 'sfb7-skip': await session.advanceSfb7(input.step); break;
+      case 'sfb7-ended': await session.advanceSfb7(input.step,true,input.player); break;
+      case 'trailer-report': await session.reportTrailer(input.step,input.player,input.status,input.position,input.duration); break;
+      case 'trailer-retry': await session.retryTrailer(input.step); break;
+      case 'trailer-finish': await session.finishTrailerStage(); break;
+      case 'trailer-review-skip': await session.skipTrailerReview(input.movie,input.skip); break;
+      case 'trailer-review-link': await session.addTrailerReviewVideo(input.movie,input.video); break;
       case 'spin-wheel': await session.spinWheel(); break;
       case 'resume': await session.resume(input.rules); break;
       case 'prepare-round': await session.prepareRound(); break;
-      case 'save-setup': await session.saveSetup(input.phase,input.rules); break;
+      case 'save-setup': await session.saveSetup(input.phase,input.rules,input.baseline); break;
       case 'restore-defaults': await session.restoreDefaults(); break;
       case 'decide': await session.decide(input.id,input.decision); break;
       case 'prepare-marbles': await session.prepareMarbles(); break;
@@ -272,6 +335,8 @@ const server = createServer(async (request, response) => {
       case 'publish-head-to-head': await session.publishHeadToHead(); break;
       case 'publish-wheel-demo': await session.publish(true); break;
       case 'recover': await session.recover(input.id ?? ''); break;
+      case 'retry-results': await session.retryResults(); await session.tick(); break;
+      case 'end-without-results': await session.endWithoutResults(); break;
       case 'abort': await session.abortPublication(); break;
       default: throw new Error('Unknown action.');
     }

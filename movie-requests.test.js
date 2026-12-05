@@ -6,7 +6,7 @@ import {publicMovies} from './public-movies.js';
 import {createSession} from './session.js';
 import {showcaseSample} from './showcase.js';
 import {defaults, evaluate, finalists, parseFrame, parseQuery, rankMovies, summarizeResults, validateRules} from './rules.js';
-import {blindClueDefaults, runoffReveal, runoffTally} from './public/shared.js';
+import {blindClueDefaults, runoffReveal, runoffTally, wheelLandingTurn} from './public/shared.js';
 import {availableDemoEntries, demoMovies} from './demo.js';
 
 test('showcase uses bounded synthetic rounds and keeps Blind Booking anonymous until its reveal', () => {
@@ -93,7 +93,7 @@ for (const wheelAfter of ['first','second']) {
     assert.equal(session.state.wheel.unit,wheelAfter === 'first' ? 'votes' : 'points');
     await session.spinWheel();
     const duration = session.state.wheel.endAt - session.state.wheel.startedAt;
-    assert.ok(duration >= 11500 && duration <= 16500);
+    assert.ok(duration >= 15000 && duration <= 25000);
     const chosen = session.state.wheel.winnerId;
     await assert.rejects(session.spinWheel(),/no wheel ready/);
     const restored = createSession({},JSON.parse(JSON.stringify(session.state)),()=>{},()=>time);
@@ -106,6 +106,26 @@ for (const wheelAfter of ['first','second']) {
   });
 }
 
+test('People’s Choice caps the wheel without capping the poll and spins quickly with six or more choices', async () => {
+  for (const requestedLimit of [null,6]) {
+    let time = 100_000;
+    const session = createSession({},null,()=>{},()=>time);
+    await session.start({...defaults,ballotMode:'people',wheelAfter:'first',wheelMode:'elimination',peopleWheelSize:requestedLimit},true);
+    await session.addDemo(15);
+    await session.publish();
+    assert.equal(session.state.polls[0].ids.length,15);
+    time += 13_000;
+    await session.tick();
+    const {wheel,polls} = session.state;
+    const limit = requestedLimit ?? 10;
+    assert.equal(wheel.entries.length,limit);
+    assert.deepEqual(wheel.entries.map(entry => entry.votes),polls[0].results.options.slice(0,limit).map(entry => entry.votes));
+    await session.spinWheel();
+    const duration = session.state.wheel.endAt - session.state.wheel.startedAt;
+    assert.ok(duration >= 2500 && duration <= 3600);
+  }
+});
+
 test('an elimination wheel drops one choice per spin, retains its mode through restart and completes once', async () => {
   let time = 100_000;
   let session = createSession({},null,()=>{},()=>time);
@@ -117,12 +137,15 @@ test('an elimination wheel drops one choice per spin, retains its mode through r
   assert.equal(session.state.polls[1].ids.length,3);
   time += 13_000;
   await session.tick();
+  let previousLanding = 0;
   for (const count of [3,2]) {
     const entries = session.state.wheel.entries;
     assert.equal(entries.length,count);
     await session.spinWheel();
+    assert.equal(session.state.wheel.startTurn ?? 0,previousLanding);
+    previousLanding = wheelLandingTurn(session.state.wheel);
     const duration = session.state.wheel.endAt - session.state.wheel.startedAt;
-    assert.ok(duration >= 9700 && duration <= 14700);
+    assert.ok(count === 2 ? duration >= 13000 && duration <= 18000 : duration >= 4500 && duration <= 6500);
     const target = session.state.wheel.targetId;
     await assert.rejects(session.spinWheel(),/no wheel ready/);
     session = createSession({},JSON.parse(JSON.stringify(session.state)),()=>{},()=>time);
@@ -134,6 +157,8 @@ test('an elimination wheel drops one choice per spin, retains its mode through r
     assert.deepEqual(session.state.wheel.entries.map(entry => [entry.id,entry.votes,entry.colorIndex]),
       entries.filter(entry => entry.id !== target).map(entry => [entry.id,entry.votes,entry.colorIndex]));
     assert.equal(session.state.wheel.lastEliminated,entries.find(entry => entry.id === target).title);
+    session = createSession({},JSON.parse(JSON.stringify(session.state)),()=>{},()=>time);
+    assert.equal(session.state.wheel.startTurn,previousLanding);
   }
   assert.equal(session.state.phase,'complete');
   assert.equal(session.state.winners[0].id,session.state.wheel.entries[0].id);
@@ -303,7 +328,7 @@ test('the wheel demo uses a local first vote without changing saved wheel settin
 
 test('the five-movie demo action walks the 200-film bank in Blind Booking without repeats or publishing', async () => {
   const session = createSession({},null,()=>{});
-  await session.start({...defaults,mode:'auto',blindBooking:true},true);
+  await session.start({...defaults,mode:'auto',blindBooking:true,autoAt:null},true);
   for (let batch = 1; batch <= 40; batch++) {
     await session.addDemo(5);
     assert.equal(session.state.requests.length,batch * 5);
@@ -551,7 +576,72 @@ test('parallel requests recheck the auto-approval limit at commit time', async (
   release.resolve();
   await Promise.all(requests);
   assert.equal(session.state.requests.filter(item => item.status === 'approved').length,1);
+  assert.equal(session.state.requests[0].status,'approved');
   assert.match(session.state.requests.find(item => item.status === 'rejected').reason,/Already 1 approved/);
+});
+
+test('closing suggestions cancels a running first-poll preflight before publication', async () => {
+  const began = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const api = {history:async () => { began.resolve(); await release.promise; return []; },
+    create:async () => assert.fail('An invalidated shortlist must not be published')};
+  const requests = demoMovies.slice(0,2).map((movie,index) => ({id:String(index),user:String(index),status:'approved',movie}));
+  const session = createSession(api,{phase:'collecting',rules:{...defaults,months:1},requests,polls:[]},()=>{});
+  const publishing = session.publish();
+  await began.promise;
+  await session.closeSuggestions();
+  assert.equal(session.state.phase,'reviewing');
+  assert.equal(session.state.checkingBallot,false);
+  release.resolve();
+  await publishing;
+  assert.equal(session.state.polls.length,0);
+});
+
+test('manual approval at one clears pending and in-flight requests without closing intake', async () => {
+  const began = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const rules = {...defaults,mode:'manual',perPerson:1,autoAt:null};
+  const session = createSession({lookup:async query => {
+    if (query === 'Checking') { began.resolve(); await release.promise; }
+    return {id:query,title:query,year:2000};
+  }},{phase:'collecting',rules,requests:[],polls:[]},()=>{});
+  const suggest = query => session.suggest({user:'viewer',query});
+  await suggest('Chosen');
+  await suggest('Pending');
+  const checking = suggest('Checking');
+  await began.promise;
+  await session.decide(session.state.requests[0].id,'approve');
+  assert.deepEqual(session.state.requests.map(item=>item.status),['approved','rejected','rejected']);
+  release.resolve();
+  await checking;
+  await suggest('New request');
+  assert.equal(session.state.requests.at(-1).status,'pending');
+  await session.decide(session.state.requests[0].id,'reject');
+  await session.decide(session.state.requests.at(-1).id,'approve');
+  assert.equal(session.state.requests.at(-1).status,'approved');
+});
+
+test('an inaccessible poll pauses result lookup and can be retried or ended safely', async () => {
+  let checks = 0;
+  const api = {poll:async () => {
+    checks++;
+    throw Object.assign(new Error('DinkDonk returned HTTP 404.'),{status:404});
+  }};
+  const polls = [{id:'abcde',endTime:1,type:'multi_choice'}];
+  const session = createSession(api,{phase:'first',rules:defaults,requests:[],polls},()=>{},()=>100000);
+  await session.tick();
+  assert.equal(session.state.resultsError,true);
+  await session.tick();
+  assert.equal(checks,1);
+  await session.retryResults();
+  await session.tick();
+  assert.equal(checks,2);
+  await session.endWithoutResults();
+  assert.equal(session.state.phase,'complete');
+  assert.equal(session.state.winner,null);
+  assert.deepEqual(session.state.polls,polls);
+  await session.prepareRound();
+  assert.equal(session.state.phase,'idle');
 });
 
 test('manual review allows two extra requests beyond the approval limit and frees space on rejection', async () => {
@@ -565,13 +655,17 @@ test('manual review allows two extra requests beyond the approval limit and free
   const submit = query => session.suggest({user:'viewer',query});
   for (let i = 0; i < 5; i++) await submit(`Movie ${i}`);
   for (const row of session.state.requests.slice(0,3)) await session.decide(row.id,'approve');
+  assert.deepEqual(session.state.requests.slice(3).map(row => row.status),['rejected','rejected']);
+  assert.match(session.state.requests[3].reason,/Already 3 approved/);
+  await submit('New pending 1');
+  await submit('New pending 2');
   await submit('Overflow');
   assert.match(session.state.requests.at(-1).reason,/queue is full \(5/);
-  assert.equal(lookedUp.length,5);
-  await session.decide(session.state.requests[3].id,'reject');
+  assert.equal(lookedUp.length,7);
+  await session.decide(session.state.requests[5].id,'reject');
   await submit('Replacement');
   assert.equal(session.state.requests.at(-1).status,'pending');
-  await assert.rejects(session.decide(session.state.requests[3].id,'restore'),/queue is full/);
+  await assert.rejects(session.decide(session.state.requests[5].id,'restore'),/queue is full/);
   await session.setViewerLimit('');
   await submit('Unlimited');
   assert.equal(session.state.requests.at(-1).status,'pending');
@@ -649,6 +743,19 @@ test('setup edits persist across restart and can be reset without starting a rou
   assert.equal(saved.rules.runoffSize,4);
   await reopened.restoreDefaults();
   assert.equal(createSession({},saved,commit).state.rules.runoffSize,defaults.runoffSize);
+});
+
+test('saving edits from a stale setup preserves fields changed elsewhere', async () => {
+  const session = createSession({},null,() => {});
+  const baseline = structuredClone(session.state.rules);
+  await session.saveSetup('idle',{...baseline,autoAt:28,
+    pollSettings:baseline.pollSettings.map((poll,index) => index ? poll : {...poll,duration:5})},baseline);
+  await session.saveSetup('idle',{...baseline,runtime:135,
+    pollSettings:baseline.pollSettings.map((poll,index) => index === 1 ? {...poll,duration:4} : poll)},baseline);
+  assert.equal(session.state.rules.autoAt,28);
+  assert.equal(session.state.rules.runtime,135);
+  assert.equal(session.state.rules.pollSettings[0].duration,5);
+  assert.equal(session.state.rules.pollSettings[1].duration,4);
 });
 
 test('settings edited after a poll apply to the next round without changing finished results', async () => {
@@ -939,11 +1046,12 @@ test('manual review limits accepted movies and frees a slot when an approval is 
   assert.deepEqual(session.state.requests.map(row=>row.status),['rejected','pending','pending','pending']);
   await session.decide(session.state.requests[1].id,'approve');
   await session.decide(session.state.requests[2].id,'approve');
-  await assert.rejects(session.decide(session.state.requests[3].id,'approve'),/Already 2 approved movies/);
-  assert.equal(session.state.requests[3].status,'pending');
+  assert.equal(session.state.requests[3].status,'rejected');
+  await session.suggest({user:'Viewer',query:'New title'});
+  await assert.rejects(session.decide(session.state.requests[4].id,'approve'),/Already 2 approved movies/);
   await session.decide(session.state.requests[1].id,'reject');
-  await session.decide(session.state.requests[3].id,'approve');
-  assert.equal(session.state.requests[3].status,'approved');
+  await session.decide(session.state.requests[4].id,'approve');
+  assert.equal(session.state.requests[4].status,'approved');
 });
 
 test('multi-choice publication, cutoff tie and runoff use only mocked network', async () => {
@@ -1483,4 +1591,166 @@ test('marking a Marbles game started survives restart and clears when editing or
   await restored.prepareRound();
   assert.equal(restored.state.race,null);
   assert.equal(restored.state.phase,'idle');
+});
+
+test('SFB7 draws two distinct wildcards and opens one final when the trailer queue completes', async () => {
+  let time = 100000;
+  const api = {trailerSources:async () => [
+    {source:'tmdb',video:'TmdbVideo01'},
+    {source:'youtube',video:'GoodTrailer',definition:'hd'}
+  ]};
+  const session = createSession(api,null,() => {},() => time);
+  await session.start({...defaults,marblesMode:'sfb7',sfb7Wildcards:2,mode:'auto',autoAt:null},true);
+  await session.addDemo(5);
+  await session.publish();
+  time += 15000;
+  await session.tick();
+  assert.equal(session.state.phase,'trailers');
+  assert.equal(session.state.sfb7.chat.length,2);
+  await assert.rejects(session.setSfb7Conductor(session.state.sfb7.chat[0]),/remaining title/);
+  const pick = session.state.polls[0].movies.find(movie => !session.state.sfb7.chat.includes(movie.id));
+  await session.setSfb7Conductor(pick.id);
+  await session.drawSfb7();
+  assert.equal(session.state.sfb7.wheel.entries.length,2);
+  assert.ok(session.state.sfb7.wheel.entries.every(item => item.votes === 1));
+  const duration = session.state.sfb7.wheel.endAt - session.state.sfb7.wheel.startedAt;
+  assert.ok(duration >= 15000 && duration <= 25000);
+  const firstDraw = session.state.sfb7.wheel;
+  time = firstDraw.advanceAt;
+  await session.tick();
+  const secondDraw = session.state.sfb7.wheel;
+  assert.equal(secondDraw.startTurn,wheelLandingTurn(firstDraw));
+  assert.deepEqual(secondDraw.entries,firstDraw.entries.filter(entry => entry.id !== firstDraw.winnerId));
+  time = session.state.sfb7.wheel.advanceAt;
+  await session.tick();
+  await assert.rejects(session.playSfb7(),/Find the trailers/);
+  await session.prepareSfb7Trailers();
+  assert.equal(session.state.sfb7.queue,null);
+  const reviewed = session.state.sfb7.trailerReview;
+  assert.equal(reviewed[0].trailerSource,'youtube');
+  await session.selectSfb7ReviewTrailer(reviewed[1].id,'TmdbVideo01');
+  assert.equal(session.state.sfb7.trailerReview[1].youtube,'TmdbVideo01');
+  await session.playSfb7();
+  assert.equal(session.state.sfb7.queue[1].youtube,'TmdbVideo01');
+  assert.equal(new Set(session.state.sfb7.queue.map(item => item.id)).size,5);
+  assert.deepEqual(session.state.sfb7.queue.map(item => item.role),['Chat','Chat','Conductor','Wildcard','Wildcard']);
+  assert.equal(session.state.sfb7.queue[0].trailerSource,'youtube');
+  const originalStep = session.state.sfb7.step;
+  await session.selectSfb7Trailer(originalStep,'TmdbVideo01');
+  assert.equal(session.state.sfb7.queue[0].youtube,'TmdbVideo01');
+  const first = session.state.sfb7.step;
+  assert.notEqual(first,originalStep);
+  await Promise.all([session.seekSfb7(first),session.seekSfb7(first,30)]);
+  assert.equal(session.state.sfb7.seekSeconds,40);
+  await Promise.all([session.advanceSfb7(first,true),session.advanceSfb7(first)]);
+  await session.seekSfb7(first);
+  assert.equal(session.state.sfb7.seekSeconds,0);
+  assert.equal(session.state.sfb7.index,1);
+  while (session.state.phase === 'trailers') await session.advanceSfb7(session.state.sfb7.step);
+  assert.equal(session.state.phase,'runoff');
+  assert.equal(session.state.polls[1].type,'single_choice');
+  assert.equal(session.state.polls[1].demoConfig.duration,2);
+  assert.equal(session.state.polls[1].ids.length,5);
+  await session.advanceSfb7(first,true);
+  assert.equal(session.state.polls.length,2);
+});
+
+test('trailer search prefers TMDB and finds a same-year YouTube trailer if its video cannot embed', async () => {
+  const requests = [];
+  const api = integrations(() => ({tmdb:'test-token',youtube:'test-key'}),async (url,options) => {
+    requests.push({url,options});
+    if (url.hostname === 'api.themoviedb.org') return Response.json({results:[
+      {type:'Trailer',site:'YouTube',official:true,key:'TmdbVideo01'}
+    ]});
+    if (url.pathname.endsWith('/videos')) return Response.json({items:[
+      {id:'TmdbVideo01',status:{embeddable:false}},
+      {id:'GoodTrailer',status:{embeddable:true},contentDetails:{duration:'PT2M12S',definition:'hd'}}
+    ]});
+    return Response.json({items:[
+      {id:{videoId:'WrongYear01'},snippet:{title:'The Thing (2011) Official Trailer'}},
+      {id:{videoId:'FanTrailer1'},snippet:{title:'The Thing (1982) Fan Made Trailer'}},
+      {id:{videoId:'GoodTrailer'},snippet:{title:'The Thing (1982) Official Trailer'}}
+    ]});
+  });
+  const [trailer] = await api.trailerSources({id:1091,title:'The Thing',year:1982});
+  assert.equal(trailer.video,'GoodTrailer');
+  assert.equal(trailer.durationSeconds,132);
+  const search = requests.find(({url}) => url.pathname.endsWith('/search'));
+  assert.equal(search.url.searchParams.get('q'),'The Thing 1982 official trailer HD');
+  assert.equal(search.url.searchParams.get('videoDefinition'),'high');
+  assert.equal(search.url.searchParams.get('videoEmbeddable'),'true');
+  assert.equal(search.options.headers['x-goog-api-key'],'test-key');
+  assert.equal(search.url.searchParams.has('key'),false);
+  const tmdbOnly = integrations(() => ({tmdb:'test-token'}),async () => Response.json({results:[
+    {type:'Trailer',site:'YouTube',official:true,key:'TmdbVideo01'}
+  ]}));
+  assert.equal((await tmdbOnly.trailerSources({id:1091,title:'The Thing',year:1982}))[0].video,'TmdbVideo01');
+});
+
+test('API connection checks are read-only and distinguish YouTube quota failures', async () => {
+  const calls = [];
+  const keys = {dink:'test-dink',tmdb:'test-tmdb',youtube:'test-youtube'};
+  const api = integrations(() => keys,async (url,options) => {
+    calls.push({url,options});
+    if (url.hostname === 'youtube.googleapis.com') {
+      return new Response(JSON.stringify({error:{errors:[{reason:'quotaExceeded'}]}}),{status:403});
+    }
+    return Response.json({code:200,data:[]});
+  });
+  await api.testConnection('dink');
+  await api.testConnection('tmdb');
+  await assert.rejects(api.testConnection('youtube'),/quota limit reached/);
+  assert.deepEqual(calls.map(({url})=>url.pathname),['/api/history','/3/configuration','/youtube/v3/videos']);
+  assert.ok(calls.every(({options}) => !options.method || options.method === 'GET'));
+});
+
+test('normal runoff trailers can play before or during voting and skip blocked embeds without dropping ballot choices', async () => {
+  for (const timing of ['before','during']) {
+    let time = 1000000;
+    const api = {trailerSources:async movie => [{source:'youtube',video:'GoodTrailer',title:movie.title,durationSeconds:121}]};
+    const session = createSession(api,null,() => {},() => time);
+    await session.start({...defaults,mode:'auto',autoAt:null,runoffTrailers:timing},true);
+    await session.addDemo(5);
+    await session.publish();
+    await session.closeDemoVote();
+    await session.tick();
+    assert.equal(session.state.phase,'trailers');
+    assert.deepEqual(session.state.sfb7.ballotIds.length,4);
+    await session.prepareSfb7Trailers();
+    const draft = session.state.sfb7.trailerReview;
+    assert.equal(draft.length,4);
+    await session.addTrailerReviewVideo(draft[0].id,'https://www.youtube.com/watch?v=PrivateDemo');
+    assert.equal(session.state.sfb7.trailerReview[0].trailerSource,'manual');
+    await session.skipTrailerReview(draft[0].id,true);
+    await session.playSfb7();
+    assert.equal(session.state.sfb7.queue.length,3);
+    assert.equal(session.state.polls.length,timing === 'before' ? 1 : 2);
+    const firstStep = session.state.sfb7.step;
+    await session.reportTrailer(firstStep,'fixture-source','playing',7,121);
+    assert.equal(session.state.sfb7.player.position,7);
+    await session.seekSfb7(firstStep,undefined,55);
+    assert.equal(session.state.sfb7.seekTo.position,55);
+    await session.seekSfb7(firstStep,undefined,180);
+    assert.equal(session.state.sfb7.seekTo.position,55);
+    await session.reportTrailer(firstStep,'other-source','failed');
+    assert.equal(session.state.sfb7.index,0);
+    await session.reportTrailer(firstStep,'fixture-source','failed');
+    assert.equal(session.state.sfb7.index,1);
+    assert.equal(session.state.sfb7.seekTo,null);
+    assert.match(session.state.sfb7.notice,/was skipped/);
+    await session.advanceSfb7(firstStep,true,'fixture-source');
+    assert.equal(session.state.sfb7.index,1);
+    if (timing === 'during') {
+      time = session.state.polls[1].endTime * 1000 - 60000;
+      await session.tick();
+      assert.equal(session.state.sfb7.finished,true);
+      assert.match(session.state.sfb7.notice,/leave time to vote/);
+    } else {
+      while (!session.state.sfb7.finished) await session.advanceSfb7(session.state.sfb7.step);
+    }
+    assert.equal(session.state.phase,'runoff');
+    assert.equal(session.state.polls.length,2);
+    assert.equal(session.state.polls[1].ids.length,4);
+    assert.equal(session.state.polls[1].demoConfig.duration,timing === 'before' ? 2 : 8);
+  }
 });

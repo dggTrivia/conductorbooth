@@ -12,7 +12,7 @@ Download and extract the ZIP, then double-click **Start Conductors Booth.bat**. 
 
 ## What you can configure
 
-**The default is two polls.** A three-minute multi-choice vote narrows the list, then a two-minute instant runoff picks the winner. An exact tie triggers a tiebreaker by default.
+**The default is two polls.** The first poll opens at 20 approvals. A three-minute multi-choice vote narrows the list, then a two-minute instant runoff picks the winner. An exact tie triggers a tiebreaker by default.
 
 - **Requests and approval.** Accept movies, TV shows, or both. Review eligible requests manually or auto-approve them. Set an approved-title limit per viewer, add titles as host, and publish when ready or automatically at a set approval count.
 - **Eligibility and rewatch rules.** Limit genres, release years, runtime, how recently a title was watched, and how many times it has been shown. Count only showings within a chosen time window for the rewatch gap, or allow a recent rewatch when its DinkDonk rating poll has few enough **watched** votes.
@@ -25,14 +25,32 @@ Download and extract the ZIP, then double-click **Start Conductors Booth.bat**. 
 
 ![Host panel showing round settings and the planned vote flow](docs/screenshots/host.png)
 
+## Trailers before or during a regular runoff
+
+On a standard movie or TV ballot with a second vote, find **Runoff trailers** in **Round setup** and choose **Before voting** or **During voting**. Trailers are off by default. Both options use the same private trailer review, source selection, volume, and skip controls as SFB7. Before voting keeps the normal runoff timer. During voting confirms the poll before starting playback and sets at least five minutes, sized for the selected trailers plus a minute to vote.
+
+Add `/trailers` as a separate **1920 × 1080 OBS Browser Source**. Keep your usual poll overlay for the ballot and results. Switch to the trailer source when it is time to show video, then switch back when playback ends. Blind Booking and named-only ballots keep their usual flow.
+
+## SFB7 trailer rounds
+
+Preview every stage in **Overlay showcase → SFB7**, or choose SFB7 in the host setup and click **Try a demo** to control a full practice round. Both use local sample data. The host demo uses built-in trailer links for its first six sample titles and looks up the rest using your saved API keys. Demo titles without a playable match show timed cards. The showcase uses timed cards throughout.
+
+Choose **SFB7** under **Round format** and set one or two wheel wildcards. The first ballot needs four or five eligible titles respectively. Its top two positive vote totals advance, with a random draw among titles tied at the cutoff. Pick another title from that ballot, then spin the equal-odds wheel for the remaining spots.
+
+Add **SFB7 Mode** under **OBS overlays → Dedicated stages** as a 1920 × 1080 Browser Source and route its audio in OBS. Use this single source for the entire SFB7 round. It displays the 1080p request layout during suggestions, then switches automatically to the SFB7 ballot, shortlist, wildcard wheel, trailers, final vote, and winner. Once the shortlist is ready, click **Find trailers**. Review each finalist’s candidates, preview them privately on the host page, and choose which one plays. Search results from YouTube are selected by default when available. Then click **Play all trailers**. The stage uses YouTube trailers found through TMDB. For an automatic fallback, enable [YouTube Data API v3](https://console.cloud.google.com/apis/library/youtube.googleapis.com) in your own Google Cloud project, create an API key under Credentials, and save it under **API connections → YouTube Data API key**. The key stays in the app’s local settings and is optional. If sound autoplay is blocked, use **Interact** on the Browser Source and click **Play trailer**. Use **+10 seconds** or **+30 seconds** to jump ahead in the current trailer or **Skip to next trailer** to move on, or use the IMDb videos link on the host page when an embed is unavailable. Use the host’s source buttons to switch between TMDB and YouTube search when both are available. YouTube search tries HD first, and the trailer volume slider applies to every title in the overlay. The last trailer ending or being skipped opens a two-minute, single-choice DinkDonk final automatically.
+
 ## Run a round
 
-1. Open **API connections** and save your DinkDonk key from your [DinkDonk account](https://dinkdonk.mov/). Add a [TMDB token or v3 key](https://www.themoviedb.org/settings/api) for TV requests, recent US digital-release checks, and more Blind Booking clues.
-2. Set approval mode, eligibility, and publishing options in **Round setup → Review all settings**. Changes save automatically. Use **Restore default settings** to reset them.
+1. Open **API connections** to see which keys are configured and which your round requires. A [DinkDonk key](https://dinkdonk.mov/) is required for live polls and watch-history checks. A [TMDB token or v3 key](https://www.themoviedb.org/settings/api) is required for TV requests and adds US digital-release checks, Blind Booking clues, and listed trailers. An optional [YouTube Data API key](https://console.cloud.google.com/apis/library/youtube.googleapis.com) searches for SFB7 and runoff trailers and checks their runtimes and embed availability.
+2. Set the format, approval mode, and basic request limits in **Round setup**. Use **Review all settings** for detailed eligibility, publishing, and vote settings. Setup changes save automatically. During a paused round, changes take effect when you choose **Apply rules and reopen**.
 3. Select **Start suggestions**. Viewers use `!rqmovie The Thing (1982)` for movies or `!rqshow Fargo (2014)` for TV. Both commands accept IMDb links. In manual mode, approve titles from **Needs review**.
 4. Select **Publish first poll** when ready, or let the approval threshold start it. **Close suggestions** stops chat intake while you finish reviewing. After voting, **Prepare new round** clears the queue and results and keeps your settings.
 
 Use **Try a demo** to rehearse without API keys or live chat posts.
+
+When an approval fills a viewer’s limit, their other pending requests are declined automatically. In manual review, they can keep sending new requests within the queue limit. In auto-approve mode, further requests are declined until an approval slot opens.
+
+If DinkDonk results become unavailable, check **API connections**, then use **Retry results**. **End without a winner** keeps the poll history and lets you prepare a new round.
 
 ## Run a Marbles race
 
@@ -45,9 +63,9 @@ Use **Try a demo** to rehearse without API keys or live chat posts.
 
 ## OBS overlays
 
-In the host’s **OBS overlays** menu, copy a URL. In OBS, add a **Browser Source**, paste the URL, and enter the size shown in the menu.
+Use **OBS sources for this round** on the host page to see which sources the selected format needs. Click **Copy URL**, then add a **Browser Source** in OBS and enter the listed size. Turn on **Control audio via OBS** for **Wheel finale**, **Runoff trailers**, and **SFB7 Mode** sources. If autoplay is blocked, right-click the source in OBS, select **Interact**, and click **Play trailer** or **Enable wheel sound**.
 
-Open **Overlay showcase** in the host’s top bar to try each layout with sample requests, vote reveals, wheel spins, and Marbles signups. **Replay large transfers** shows the longest runoff animation. Wheel previews advance when the spin lands, and **Next elimination** spins the remaining choices. The showcase leaves your live round and saved settings alone.
+Open **Overlay showcase** in the host’s top bar to try each layout with sample requests, vote reveals, wheel spins, and Marbles signups. **Runoff trailers** previews the separate OBS source before and during voting, with a switch to the main ballot overlay. Trailer stages use sample cards. **Replay large transfers** shows the longest runoff animation. Wheel previews advance when the spin lands, and **Next elimination** spins the remaining choices. The showcase leaves your live round and saved settings alone.
 
 ![Overlay showcase previewing Blind Booking tickets and the layout selector](docs/screenshots/overlay-showcase.png)
 
@@ -59,7 +77,7 @@ Open **Overlay showcase** in the host’s top bar to try each layout with sample
 | Ribbon or Ribbon + rules | 1920 × 1080 | Scrolling bottom strip |
 | Wheel finale | 1920 × 1080 | Separate source in the same scene |
 
-The poll overlay updates as the round progresses. Enable **Show standby screen between rounds** for a waiting screen. Wheel-enabled rounds add a decorative spinning wheel to the poll overlay. Add the **Wheel finale** source to show the actual spin and odds. See **Overlay URL flags** in the host menu for browser source options.
+The poll overlay updates as the round progresses. Enable **Show standby screen between rounds** for a waiting screen. Wheel-enabled rounds add a decorative spinning wheel to the poll overlay. Add the **Wheel finale** source to show the actual spin and odds and play its sound effects. Add `&silent` to the wheel URL if a scene needs it muted. See **Overlay URL flags** in the host menu for browser source options.
 
 - **Instant runoff and head-to-head.** Watch eliminated bars drain and votes transfer with each entry fixed in place. Two-choice tiebreakers use a side-by-side ballot.
 - **Blind Booking and People’s Choice.** Blind Booking uses anonymous clue tickets through voting and the wheel, then counts down the results. People’s Choice shows recent signups and the total.

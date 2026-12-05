@@ -2,11 +2,11 @@ import {randomInt, randomUUID} from 'node:crypto';
 import {defaults, evaluate, finalists, mediaAllowed, pollDefaults, pollMediaId, sharedPollSettings, summarizeResults, validateMediaMode, validateRules} from './rules.js';
 import {availableDemoEntries, demoBank, demoBookingClues, demoDefaults, demoOutcomes, demoResults, lookupDemo, sampleDemoHistory, sampleDemoRating, sampleDemoRelease} from './demo.js';
 import {createBookings} from './blind-booking.js';
-import {blindClueSettings, brandName, conductorsChoice, headToHeadChoices, isMarbles, namedChoice, usesNames, textChoice, wheelFinalistDefault, wheelWeight} from './public/shared.js';
+import {activeTrailerRound, allowsRunoffTrailers, blindClueSettings, brandName, conductorsChoice, headToHeadChoices, isMarbles, isSfb7, namedChoice, peopleChoiceDefaults, usesNames, textChoice, sfb7ExactTiebreak, sfb7FirstVoteType, sfb7TrailerId, runoffTrailerMinutes, wheelFinalistDefault, wheelLandingTurn, wheelSpinRange, wheelWeight} from './public/shared.js';
 
 const pollPhases = ['first','runoff','tiebreak'];
 const publishingPhases = ['publishing','publishing-runoff','publishing-tiebreak'];
-const active = new Set(['collecting','reviewing','paused','publish-error','wheel','marbles',...pollPhases,...publishingPhases]);
+const active = new Set(['collecting','reviewing','paused','publish-error','wheel','marbles','trailers',...pollPhases,...publishingPhases]);
 const queueRuleKeys = ['mode','genres','excludedGenres','genreMatch','runtime','months','from','to','zone',
   'lowVotes','maxShowings','perPerson','yearFrom','yearTo','mediaMode'];
 
@@ -17,22 +17,33 @@ const requestMediaError = (item,mode) => item.requestedMedia && mode !== 'mixed'
 
 function limitWheelEntries(entries, limit) {
   if (limit == null || entries.length <= limit) return entries;
-  const cutoff = entries[limit - 1].votes;
-  if (entries[limit].votes !== cutoff) return entries.slice(0,limit);
-  const selected = entries.filter(entry => entry.votes > cutoff);
-  const tied = entries.filter(entry => entry.votes === cutoff);
+  const sorted = [...entries].sort((a,b) => b.votes - a.votes);
+  const cutoff = sorted[limit - 1].votes;
+  if (sorted[limit].votes !== cutoff) return sorted.slice(0,limit);
+  const selected = sorted.filter(entry => entry.votes > cutoff);
+  const tied = sorted.filter(entry => entry.votes === cutoff);
   while (selected.length < limit) selected.push(tied.splice(randomInt(tied.length),1)[0]);
   return selected;
 }
 
-export function createSession(api, saved, commit, now = Date.now) {
+export function createSession(api, saved, commit, now = Date.now, {backgroundPublication = false} = {}) {
   let state = saved ?? {phase:'idle', rules:defaults, requests:[], polls:[]};
   let operation = Promise.resolve();
   const lookupQueue = [];
+  const lookupTails = new Map();
   let activeLookups = 0;
+  let firstPublication;
+  let publicationToken;
+  let resultsFailures = 0;
 
   function update(changes) {
     const next = {...state, ...changes};
+    if (publicationToken && !publishingPhases.includes(next.phase) &&
+        (next.phase !== state.phase || next.rules !== state.rules || next.startedAt !== state.startedAt)) {
+      publicationToken = null;
+      firstPublication = null;
+      next.checkingBallot = false;
+    }
     commit(next);
     state = next;
   }
@@ -51,6 +62,8 @@ export function createSession(api, saved, commit, now = Date.now) {
     if (state.demo) update({phase:'idle', publication:null});
     else update({phase:'publish-error', uncertain:true, error:'The app stopped during publication. Check DinkDonk before continuing.'});
   }
+  if (state.sfb7?.loading || state.sfb7?.player) update({sfb7:{...state.sfb7,loading:false,player:null}});
+  if (state.checkingBallot) update({checkingBallot:false});
   if (state.requests.some(item => item.status === 'looking')) {
     update({requests:state.requests.map(item => item.status === 'looking'
       ? {...item, status:'rejected', retryable:true, reason:'Lookup interrupted. Retry from the host page.'} : item)});
@@ -68,6 +81,16 @@ export function createSession(api, saved, commit, now = Date.now) {
     const pending = operation.then(fn);
     operation = pending.catch(() => {});
     return pending;
+  }
+  function serialWithPublication(fn) {
+    return serial(async () => {
+      const prior = firstPublication;
+      const value = await fn();
+      return {value,publication:firstPublication !== prior ? firstPublication : null};
+    }).then(async ({value,publication}) => {
+      if (!backgroundPublication) await publication?.catch(() => {});
+      return value;
+    });
   }
   function drainLookups() {
     while (activeLookups < 4 && lookupQueue.length) {
@@ -90,7 +113,7 @@ export function createSession(api, saved, commit, now = Date.now) {
   const peopleOnly = () => usesNames(state.rules);
   const firstBallot = () => [
     ...(peopleOnly() ? [] : approved().map(item => item.movie.id)),
-    ...(state.choiceIds ?? [])
+    ...(isSfb7(state.rules) ? [] : state.choiceIds ?? [])
   ];
   function viewerLimit(user, rules = state.rules, rows = approved()) {
     const accepted = rows.filter(row => !row.hostAdded && !row.hostOverride && row.user.toLowerCase() === user.toLowerCase());
@@ -130,14 +153,16 @@ export function createSession(api, saved, commit, now = Date.now) {
     const polls = [...state.polls];
     polls[index] = pollRecord(publication,poll);
     if (publication.headToHead) polls[1] = {...polls[1],results:{...polls[1].results,advanced:publication.ids,advanceLabel:'In the 1v1'}};
-    update({phase:pollPhases[index],polls,publication:null,error:null,uncertain:false,
+    resultsFailures = 0;
+    update({phase:pollPhases[index],polls,publication:null,error:null,uncertain:false,resultsError:false,
+      ...(publication.trailerQueue ? {sfb7:openTrailerQueue(state.sfb7,publication.trailerQueue)} : {}),
       ...(publication.headToHead ? {winner:null,winners:[],wheel:null} : {})});
   }
 
   async function sendPoll(publication) {
     const index = publication.index ?? (state.polls.length ? 1 : 0);
     try {
-      const duration = state.demoOptions?.timing === 'configured' ? publication.duration * 60 : 12;
+      const duration = state.demoOptions?.timing === 'configured' || publication.trailerQueue ? publication.duration * 60 : 12;
       const poll = state.demo ? {id:'demo' + index,endTime:Math.floor(now()/1000)+duration}
         : await api.create(publication);
       if (!/^[a-z0-9]{5}$/i.test(poll.id) || !Number.isFinite(poll.endTime)) {
@@ -150,46 +175,106 @@ export function createSession(api, saved, commit, now = Date.now) {
     }
   }
 
-  async function publish(ids, index, demoWheel = false, headToHead = false) {
-    if (index === 0 && !state.demo && !peopleOnly()) {
-      for (const item of approved().filter(row => ids.includes(row.movie.id))) {
-        if (item.hostOverride) continue;
-        const reason = await checkMovie(item.movie,state.rules);
-        if (reason || releaseReview(item.movie)) {
-          replace({...item,status:reason ? 'rejected' : 'pending',reason:reason ?? releaseReviewReason});
-        }
-      }
-      if (ids.some(id => !namedChoice(id) && !approved().some(item => item.movie.id === id))) {
-        throw new Error('The shortlist changed during the final rules check. Review the affected movies before publishing again.');
-      }
-    }
+  async function publish(ids, index, demoWheel = false, headToHead = false, preparedBookings, trailerQueue) {
     const date = new Intl.DateTimeFormat('en-GB', {day:'numeric', month:'short', timeZone:state.rules.zone}).format(now());
     const settings = state.rules.pollSettings?.[index] ?? pollDefaults[index];
     const rankedFinal = index === 1 && state.rules.wheelAfter === 'second';
     const blind = state.rules.blindBooking;
-    const suffix = headToHead ? ' Head-to-Head' : rankedFinal ? ' Ranked Vote' : ['',' Runoff',' Tiebreaker'][index];
+    const sfb7 = isSfb7(state.rules);
+    const suffix = sfb7 && index === 1 ? ' Final Vote' : headToHead ? ' Head-to-Head' : rankedFinal ? ' Ranked Vote' : ['',' Runoff',' Tiebreaker'][index];
     const baseTitle = blind ? `${date} · ${brandName} · Blind Booking${suffix}` : settings.title || `${date} · ${brandName}${suffix}`;
     const title = baseTitle.slice(0,150).trimEnd();
     const publication = {...settings, ...sharedPollSettings(state.rules), ids, title, index,
-      includeConductorsChoice:index === 0 && !!state.includeConductorsChoice};
-    if (demoWheel) publication.demoWheel = true;
+      includeConductorsChoice:!sfb7 && index === 0 && !!state.includeConductorsChoice};
+    if (sfb7 && index === 0) {
+      const type = sfb7FirstVoteType(state.rules);
+      const maxOptions = type === 'multi_choice' ? state.rules.sfb7MaxOptions ?? settings.maxOptions ?? pollDefaults[0].maxOptions : null;
+      Object.assign(publication,{type,maxOptions,maxPoints:null});
+    }
+    if (sfb7 && index === 1) Object.assign(publication,{type:'single_choice',duration:2,maxOptions:null,maxPoints:null});
+    if (demoWheel && !sfb7) publication.demoWheel = true;
     if (rankedFinal) publication.type = 'ranked_choice';
     if (headToHead) Object.assign(publication,{type:'single_choice',maxPoints:null,maxOptions:null,headToHead:true,returnPhase:state.phase});
-    if (blind) publication.blindOptions = index === 0
+    if ((sfb7 || state.phase === 'trailers') && index === 1) publication.returnPhase = 'trailers';
+    if (trailerQueue) {
+      publication.trailerQueue = trailerQueue;
+      publication.duration = runoffTrailerMinutes(trailerQueue,settings.duration);
+    }
+    if (blind) publication.blindOptions = preparedBookings ?? (index === 0
       ? await createBookings(ballotMovies(publication),blindClueSettings(state.rules),state.demo ? demoBookingClues : api.bookingClues)
-      : state.polls[0].blindOptions.filter(option => ids.includes(option.id));
-    update({phase:publishingPhases[index], publication, error:null});
+      : state.polls[0].blindOptions.filter(option => ids.includes(option.id)));
+    update({phase:publishingPhases[index], publication, error:null,checkingBallot:false});
     await sendPoll(publication);
   }
 
+  function beginFirstPublication(ids, automatic = false) {
+    if (firstPublication) return firstPublication;
+    const {phase,rules,startedAt,includeConductorsChoice} = state;
+    const rows = approved();
+    const movies = ballotMovies({ids,includeConductorsChoice});
+    const token = Symbol('first poll preflight');
+    publicationToken = token;
+    const current = () => publicationToken === token && state.phase === phase && state.rules === rules && state.startedAt === startedAt &&
+      state.includeConductorsChoice === includeConductorsChoice &&
+      approved().length === rows.length && rows.every(row => state.requests.includes(row)) &&
+      JSON.stringify(firstBallot()) === JSON.stringify(ids);
+    update({checkingBallot:true,error:null});
+    firstPublication = (async () => {
+      let stale = false;
+      try {
+        const affected = new Map();
+        for (const item of rows) {
+          if (!current()) { stale = true; return; }
+          if (item.hostOverride) continue;
+          const movie = {...item.movie};
+          const reason = await checkMovie(movie,rules,false);
+          if (reason || releaseReview(movie)) affected.set(item.id,{...item,movie,
+            status:reason ? 'rejected' : 'pending',reason:reason ?? releaseReviewReason});
+        }
+        const bookings = current() && !affected.size && rules.blindBooking
+          ? await createBookings(movies,blindClueSettings(rules),api.bookingClues) : undefined;
+        await serial(async () => {
+          if (!current()) { stale = true; return; }
+          if (affected.size) {
+            update({requests:state.requests.map(row => affected.get(row.id) ?? row)});
+            throw new Error('The shortlist changed during the final rules check. Review the affected movies before publishing again.');
+          }
+          await publish(ids,0,false,false,bookings);
+        });
+      } finally {
+        await serial(() => {
+          if (publicationToken !== token) return;
+          publicationToken = null;
+          firstPublication = null;
+          if (state.checkingBallot) update({checkingBallot:false,
+            ...(stale && !automatic ? {error:'The shortlist changed while it was being checked. Review it and publish again.'} : {})});
+          if (stale && automatic && state.startedAt === startedAt && state.rules === rules && state.phase === 'collecting') {
+            return maybePublish();
+          }
+        });
+      }
+    })();
+    return firstPublication;
+  }
+
   async function maybePublish() {
-    if (state.phase === 'collecting' && !isMarbles(state.rules) && !peopleOnly() && state.rules.autoAt && approved().length >= state.rules.autoAt) {
-      await publish(firstBallot(), 0);
+    if (state.phase === 'collecting' && !isMarbles(state.rules) && !peopleOnly() && state.rules.autoAt && approved().length >= Math.max(state.rules.autoAt, isSfb7(state.rules) ? 3 + state.rules.sfb7Wildcards : 2)) {
+      if (state.demo) await publish(firstBallot(),0);
+      else if (!firstPublication) {
+        beginFirstPublication(firstBallot(),true).catch(error => serial(() => {
+          if (reviewing()) update({error:error.message});
+        }));
+      }
     }
   }
 
   function replace(item) {
-    update({requests:state.requests.map(row => row.id === item.id ? item : row)});
+    const requests = state.requests.map(row => row.id === item.id ? item : row);
+    const reason = item.status === 'approved' && !item.hostAdded && !item.hostOverride &&
+      viewerLimit(item.user,state.rules,requests.filter(row => row.status === 'approved'));
+    update({requests:reason ? requests.map(row => row.user.toLowerCase() === item.user.toLowerCase() &&
+      !row.hostAdded && !row.hostOverride && ['pending','looking'].includes(row.status)
+      ? {...row,status:'rejected',retryable:false,reason} : row) : requests});
   }
 
   async function checkMovie(movie, rules, demo = state.demo, useSamples = state.demoOptions?.sampleHistory) {
@@ -321,13 +406,17 @@ export function createSession(api, saved, commit, now = Date.now) {
   const currentRequest = item => state.requests.includes(item);
   const canFinishRequest = () => reviewing() || state.phase === 'paused';
 
-  async function resolveOutsideQueue(item) {
+  function resolveOutsideQueue(item) {
     if (!item) return;
-    await queueLookup(async () => {
+    const user = item.user.toLowerCase();
+    const previous = lookupTails.get(user) ?? Promise.resolve();
+    const lookup = (async () => {
       while (currentRequest(item)) {
         const {rules,demo,demoOptions} = state;
         const useSamples = !!demoOptions?.sampleHistory;
-        const result = canFinishRequest() && !usesNames(rules) ? await inspectRequest(item,rules,demo,useSamples) : null;
+        const result = await queueLookup(() => currentRequest(item) && canFinishRequest() && !usesNames(rules)
+          ? inspectRequest(item,rules,demo,useSamples) : Promise.resolve(null));
+        await previous.catch(() => {});
         const retry = await serial(async () => {
           if (!currentRequest(item)) return false;
           if (!canFinishRequest() || peopleOnly()) {
@@ -341,19 +430,73 @@ export function createSession(api, saved, commit, now = Date.now) {
         });
         if (!retry) return;
       }
+    })();
+    lookupTails.set(user,lookup);
+    return lookup.finally(() => {
+      if (lookupTails.get(user) === lookup) lookupTails.delete(user);
     });
+  }
+
+  function trailerBallotIds(round) {
+    return round.kind === 'runoff' ? round.ballotIds : [...round.chat,round.conductor,...round.wildcards];
+  }
+
+  function openTrailerQueue(round,queue) {
+    return {...round,queue,trailerReview:null,index:0,step:randomUUID(),seekSeconds:0,seekTo:null,stepStartedAt:now(),
+      player:null,finished:!queue.length};
+  }
+
+  async function advanceTrailer(round,reason) {
+    const current = round.queue[round.index];
+    const next = round.index + 1;
+    const notice = reason ? `${current.title} was skipped. ${reason}` : round.notice;
+    if (next < round.queue.length) {
+      update({sfb7:{...round,index:next,step:randomUUID(),seekSeconds:0,seekTo:null,stepStartedAt:now(),player:null,notice}});
+    } else {
+      update({sfb7:{...round,finished:true,notice}});
+      if (round.timing !== 'during') await publish(trailerBallotIds(round),1);
+    }
+  }
+
+  function startWildcardSpin(round,previousWheel) {
+    const used = new Set([...round.chat,round.conductor,...round.wildcards]);
+    const entries = previousWheel ? previousWheel.entries.filter(entry => !used.has(entry.id)) :
+      state.polls[0].movies.filter(movie => !used.has(movie.id))
+      .map(({id,title},colorIndex) => ({id,title,votes:1,colorIndex}));
+    const winnerId = entries[randomInt(entries.length)].id;
+    const pickedAt = round.conductorPickedAt ?? now();
+    const startedAt = round.wildcards.length ? now() + 500 : Math.max(now() + 500,pickedAt + 3500);
+    const [minimum,maximum] = wheelSpinRange('winner',entries.length);
+    const endAt = startedAt + randomInt(minimum,maximum + 1);
+    return {...round,wheel:{entries,mode:'winner',winnerId,startedAt,endAt,advanceAt:endAt + 1500,
+      startTurn:previousWheel ? wheelLandingTurn(previousWheel) : 0}};
   }
 
   return {
     get state() { return state; },
-    saveSetup: (phase,rules) => serial(() => {
+    saveSetup: (phase,rules,baseline) => serial(() => {
       if (!['idle','complete'].includes(phase) || state.phase !== phase) {
         throw new Error('Return to setup before saving settings for the next round.');
       }
-      const clean = validateRules(rules);
+      let clean = validateRules(rules);
+      if (baseline) {
+        const previous = validateRules(baseline);
+        const current = validateRules(state.nextRules ?? state.rules);
+        const merge = (before, draft, saved) => {
+          if (JSON.stringify(before) === JSON.stringify(draft)) return saved;
+          if (Array.isArray(draft) && draft.length && typeof draft[0] === 'object') {
+            return draft.map((item,index) => merge(before[index],item,saved[index]));
+          }
+          if (draft && typeof draft === 'object' && !Array.isArray(draft)) {
+            return Object.fromEntries(Object.keys(draft).map(key => [key,merge(before?.[key],draft[key],saved?.[key])]));
+          }
+          return draft;
+        };
+        clean = validateRules(merge(previous,clean,current));
+      }
       update(phase === 'complete' ? {nextRules:clean} : {rules:clean});
     }),
-    start: (rules, demo = false) => serial(async () => {
+    start: (rules, demo = false) => serialWithPublication(async () => {
       if (running()) throw new Error('Finish the current round first.');
       const clean = validateRules(rules);
       if (!demo) {
@@ -374,7 +517,7 @@ export function createSession(api, saved, commit, now = Date.now) {
         }
       }
       update({phase:'collecting',demo,demoOptions:demo ? {...demoDefaults} : null,rules:clean,requests,polls:[],publication:null,error:null,
-        startedAt:now(),winner:null,winners:[],includeConductorsChoice:false,choiceIds:[],wheel:null,race:null,nextRules:null});
+        startedAt:now(),winner:null,winners:[],includeConductorsChoice:false,choiceIds:[],wheel:null,sfb7:null,race:null,nextRules:null});
       if (requests.length) await maybePublish();
     }),
     configureDemo: options => serial(async () => {
@@ -402,7 +545,7 @@ export function createSession(api, saved, commit, now = Date.now) {
       if (state.phase !== 'collecting') throw new Error('Suggestions are already closed.');
       update({phase:'reviewing'});
     }),
-    reopenSuggestions: () => serial(async () => {
+    reopenSuggestions: () => serialWithPublication(async () => {
       if (state.phase !== 'reviewing') throw new Error('Close suggestions before reopening them.');
       update({phase:'collecting',startedAt:now(),error:null});
       await maybePublish();
@@ -414,7 +557,7 @@ export function createSession(api, saved, commit, now = Date.now) {
     }),
     setConductorsChoice: enabled => serial(() => {
       if (!reviewing()) throw new Error('The ballot is locked.');
-      if (isMarbles(state.rules)) throw new Error('Conductor’s Choice is available for DinkDonk ballots.');
+      if (isMarbles(state.rules) || isSfb7(state.rules)) throw new Error('Conductor’s Choice is available for DinkDonk ballots.');
       update({includeConductorsChoice:enabled === true});
     }),
     addChoice: (username, fromChat = false, startedAt, demoInput = false, play = false, timestamp) => serial(() => {
@@ -424,6 +567,7 @@ export function createSession(api, saved, commit, now = Date.now) {
           (state.rules.marblesMode === 'play' && !play) ||
           (!isMarbles(state.rules) && play) ||
           state.startedAt !== startedAt || (messageTime && messageTime + (receivedAt < 1e12 ? 999 : 0) < startedAt)))) return;
+      if (isSfb7(state.rules)) throw new Error('SFB7 uses title requests for the first poll.');
       if (state.rules.marblesMode === 'titles') throw new Error('Add a title from the request queue for this race.');
       const name = String(username ?? '').trim().replace(/^@/,'');
       if (!/^[a-z0-9_][a-z0-9_-]{0,31}$/i.test(name) || (!isMarbles(state.rules) && name.toLowerCase() === 'conductors')) {
@@ -443,7 +587,7 @@ export function createSession(api, saved, commit, now = Date.now) {
       if (!reviewing()) throw new Error('The ballot is locked.');
       update({choiceIds:(state.choiceIds ?? []).filter(entry => entry !== id)});
     }),
-    resume: rules => serial(async () => {
+    resume: rules => serialWithPublication(async () => {
       if (state.phase !== 'paused') throw new Error('Pause suggestions before editing rules.');
       const clean = validateRules(rules);
       if (clean.marblesMode !== (state.rules.marblesMode ?? 'off')) throw new Error('Prepare a new round to change the round format.');
@@ -461,9 +605,9 @@ export function createSession(api, saved, commit, now = Date.now) {
       await maybePublish();
     }),
     prepareRound: () => serial(() => {
-      if (!['idle','complete','collecting','reviewing','paused','marbles'].includes(state.phase)) throw new Error('Finish voting or resolve publication before preparing a new round.');
+      if (!['idle','complete','collecting','reviewing','paused','marbles','trailers'].includes(state.phase)) throw new Error('Finish voting or resolve publication before preparing a new round.');
       update({phase:'idle',demo:false,demoOptions:null,requests:[],polls:[],winner:null,winners:[],publication:null,error:null,uncertain:false,startedAt:null,
-        includeConductorsChoice:false,choiceIds:[],wheel:null,race:null,rules:state.nextRules ?? state.rules,nextRules:null});
+        includeConductorsChoice:false,choiceIds:[],wheel:null,sfb7:null,race:null,rules:state.nextRules ?? state.rules,nextRules:null});
     }),
     restoreDefaults: () => serial(async () => {
       if (!['idle','complete','paused'].includes(state.phase)) throw new Error('Pause suggestions before restoring defaults.');
@@ -474,7 +618,7 @@ export function createSession(api, saved, commit, now = Date.now) {
     }),
     stop: () => serial(() => {
       if (!state.demo) throw new Error('Only a demo can be ended with this action.');
-      update(state.demo ? {phase:'idle',demo:false,demoOptions:null,requests:[],polls:[],winner:null,winners:[],error:null,choiceIds:[],wheel:null,race:null} : {phase:'idle'});
+      update(state.demo ? {phase:'idle',demo:false,demoOptions:null,requests:[],polls:[],winner:null,winners:[],error:null,choiceIds:[],wheel:null,sfb7:null,race:null} : {phase:'idle'});
     }),
     addDemo: (count = 1) => serial(async () => {
       if (!state.demo || state.phase !== 'collecting') throw new Error('Start a demo round first.');
@@ -491,7 +635,7 @@ export function createSession(api, saved, commit, now = Date.now) {
         await resolve(item,movie);
       }
     }),
-    addHostMovie: (query, enforceRules = true, draftRules, queue = false) => serial(async () => {
+    addHostMovie: (query, enforceRules = true, draftRules, queue = false) => serialWithPublication(async () => {
       const staged = state.phase === 'idle';
       if (usesNames(staged ? draftRules ?? state.rules : state.rules)) {
         throw new Error('Use the named choices form for this ballot.');
@@ -541,9 +685,9 @@ export function createSession(api, saved, commit, now = Date.now) {
         }
         update({requests:[...state.requests, item]});
         if (item.status === 'looking') return item;
-      }).then(resolveOutsideQueue);
+      }).then(resolveOutsideQueue).then(() => backgroundPublication ? undefined : firstPublication?.catch(() => {}));
     },
-    decide: (id, decision) => serial(async () => {
+    decide: (id, decision) => serialWithPublication(async () => {
       if (state.phase === 'idle' && decision === 'reject' && state.requests.some(row => row.id === id && row.staged)) {
         update({requests:state.requests.filter(row => row.id !== id)});
         return;
@@ -635,14 +779,173 @@ export function createSession(api, saved, commit, now = Date.now) {
       if (isMarbles(state.rules)) throw new Error('Prepare the Marbles lineup from the host page.');
       if (demoWheel && !state.demo) throw new Error('The wheel demo requires a local demo round.');
       const ids = firstBallot();
-      const minimum = ids.some(namedChoice) && state.includeConductorsChoice ? 1 : 2;
-      if (!reviewing() || ids.length < minimum) throw new Error('Add at least two eligible ballot choices first.');
+      const minimum = isSfb7(state.rules) ? 3 + (state.rules.sfb7Wildcards ?? 1) : ids.some(namedChoice) && state.includeConductorsChoice ? 1 : 2;
+      if (!reviewing() || ids.length < minimum) throw new Error(`Add at least ${minimum === 2 ? 'two' : minimum} eligible ballot choices first.`);
+      if (!state.demo) {
+        const finished = beginFirstPublication(ids);
+        if (!backgroundPublication) return {finished};
+        finished.catch(error => serial(() => {
+          if (reviewing()) update({error:error.message});
+        }));
+        return;
+      }
       await publish(ids, 0, demoWheel);
-    }),
+    }).then(result => result?.finished),
     publishHeadToHead: () => serial(async () => {
+      if (isSfb7(state.rules)) throw new Error('SFB7 uses the automatic exact-tie vote.');
       const choices = headToHeadChoices(state);
       if (choices.length !== 2) throw new Error('A head-to-head vote needs two choices from a finished second poll.');
       await publish(choices.map(choice => choice.id),2,false,true);
+    }),
+    setSfb7Conductor: id => serial(() => {
+      const round = state.sfb7;
+      const movie = state.polls[0]?.movies.find(movie => String(movie.id) === String(id));
+      if (state.phase !== 'trailers' || !movie || round.chat.includes(movie.id) || round.wheel || round.wildcards.length) {
+        throw new Error('Choose a remaining title from the first ballot.');
+      }
+      update({sfb7:{...round,conductor:movie.id,conductorPickedAt:now()}});
+    }),
+    drawSfb7: () => serial(() => {
+      const round = state.sfb7;
+      if (state.phase !== 'trailers' || round.conductor == null || round.wheel || round.wildcards.length) {
+        throw new Error('Choose your title before spinning for wildcards.');
+      }
+      update({sfb7:startWildcardSpin(round)});
+    }),
+    prepareSfb7Trailers: async () => {
+      const pending = await serial(() => {
+        const round = state.sfb7;
+        if (state.phase !== 'trailers' || !round || round.loading || round.queue || round.trailerReview ||
+            (round.kind !== 'runoff' && round.wildcards.length !== state.rules.sfb7Wildcards)) throw new Error('Complete the shortlist first.');
+        const movies = trailerBallotIds(round).filter(id => !textChoice(id))
+          .map(id => state.polls[0].movies.find(movie => movie.id === id)).filter(Boolean);
+        const loading = {...round,loading:true};
+        update({sfb7:loading});
+        return {loading,movies,demo:state.demo};
+      });
+      const queue = await Promise.all(pending.movies.map(async (movie,index) => {
+        const sample = pending.demo ? sfb7TrailerId(movie,true) : null;
+        const lookupIssues = new Set();
+        const sources = await api.trailerSources?.(movie,issue => lookupIssues.add(issue)).catch(() => {
+          lookupIssues.add('Trailer lookup could not complete.');
+          return [];
+        }) ?? [];
+        if (!sources.length && sample) sources.push({source:'demo',video:sample});
+        const preferred = sources.find(option => option.source === 'youtube') ?? sources.find(option => option.definition === 'hd') ?? sources[0];
+        return {id:movie.id,title:movie.title,year:movie.year,poster:movie.poster,imdbId:movie.imdbId,
+          youtube:preferred?.video ?? null,trailerSource:preferred?.source ?? null,sources,lookupIssues:[...lookupIssues],
+          role:pending.loading.kind === 'runoff' ? 'Finalist' : index < 2 ? 'Chat' : index === 2 ? 'Conductor' : 'Wildcard'};
+      }));
+      await serial(() => {
+        if (state.phase === 'trailers' && state.sfb7 === pending.loading) {
+          update({sfb7:{...pending.loading,loading:false,trailerReview:queue}});
+        }
+      });
+    },
+    playSfb7: () => serial(async () => {
+      const round = state.sfb7;
+      if (state.phase !== 'trailers' || !round?.trailerReview || round.queue) throw new Error('Find the trailers before playing them.');
+      const playable = round.trailerReview.filter(movie => !movie.skipTrailer && (state.demo || movie.youtube));
+      const queue = [...playable];
+      if (round.kind === 'runoff') {
+        for (let index = queue.length - 1; index > 0; index--) {
+          const other = randomInt(index + 1);
+          [queue[index],queue[other]] = [queue[other],queue[index]];
+        }
+      }
+      if (round.timing === 'during' && queue.length) {
+        await publish(trailerBallotIds(round),1,false,false,undefined,queue);
+      } else {
+        update({sfb7:openTrailerQueue(round,queue)});
+        if (!queue.length) await publish(trailerBallotIds(round),1);
+      }
+    }),
+    skipTrailerReview: (movieId,skip) => serial(() => {
+      const round = state.sfb7;
+      if (state.phase !== 'trailers' || !round?.trailerReview) return;
+      update({sfb7:{...round,trailerReview:round.trailerReview.map(movie => String(movie.id) === String(movieId)
+        ? {...movie,skipTrailer:skip === true} : movie)}});
+    }),
+    addTrailerReviewVideo: (movieId,value) => serial(() => {
+      const round = state.sfb7;
+      if (state.phase !== 'trailers' || !round?.trailerReview) return;
+      let video = String(value ?? '').trim();
+      if (!/^[a-zA-Z0-9_-]{11}$/.test(video)) {
+        const url = URL.parse(video);
+        const pathVideo = url?.pathname.split('/').filter(Boolean);
+        video = url?.protocol === 'https:' && (
+          url.hostname === 'youtu.be' ? pathVideo[0] :
+          ['youtube.com','www.youtube.com','m.youtube.com'].includes(url.hostname) ?
+            url.pathname === '/watch' ? url.searchParams.get('v') :
+              ['embed','shorts'].includes(pathVideo[0]) ? pathVideo[1] : null : null);
+      }
+      if (!/^[a-zA-Z0-9_-]{11}$/.test(video)) throw new Error('Paste a YouTube link or video ID.');
+      const movie = round.trailerReview.find(item => String(item.id) === String(movieId));
+      if (!movie) return;
+      const previous = movie.sources.find(option => option.video === video);
+      const option = previous ?? {source:'manual',video,title:'Pasted YouTube trailer'};
+      const replacement = {...movie,youtube:video,trailerSource:option.source,skipTrailer:false,
+        sources:previous ? movie.sources : [...movie.sources,option]};
+      update({sfb7:{...round,trailerReview:round.trailerReview.map(item => item === movie ? replacement : item)}});
+    }),
+    selectSfb7ReviewTrailer: (movieId,video) => serial(() => {
+      const round = state.sfb7;
+      if (state.phase !== 'trailers' || !round?.trailerReview || round.queue) return;
+      const movie = round.trailerReview.find(entry => String(entry.id) === String(movieId));
+      const option = movie?.sources.find(option => option.video === video);
+      if (!option || movie.youtube === video) return;
+      update({sfb7:{...round,trailerReview:round.trailerReview.map(entry => entry === movie
+        ? {...entry,youtube:option.video,trailerSource:option.source} : entry)}});
+    }),
+    selectSfb7Trailer: (step,video) => serial(() => {
+      const round = state.sfb7;
+      if (!activeTrailerRound(state.phase,round) || round?.finished || !step || step !== round?.step) return;
+      const current = round.queue?.[round.index];
+      const option = current?.sources?.find(option => option.video === video);
+      if (!option || current.youtube === video) return;
+      const queue = round.queue.map((entry,index) => index === round.index ? {...entry,youtube:option.video,trailerSource:option.source} : entry);
+      update({sfb7:{...round,queue,step:randomUUID(),seekSeconds:0,seekTo:null,stepStartedAt:now(),player:null}});
+    }),
+    seekSfb7: (step,seconds = 10,position) => serial(() => {
+      if (position == null && ![10,30].includes(seconds)) throw new Error('Use +10 or +30 seconds.');
+      const round = state.sfb7;
+      if (!activeTrailerRound(state.phase,round) || round?.finished || !step || step !== round?.step ||
+          !sfb7TrailerId(round.queue?.[round.index],state.demo)) return;
+      if (position != null) {
+        if (!Number.isFinite(position) || position < 0 || position > (round.player?.duration ?? 0)) return;
+        update({sfb7:{...round,seekTo:{position,offset:round.seekSeconds ?? 0,id:randomUUID()}}});
+      } else update({sfb7:{...round,seekSeconds:(round.seekSeconds ?? 0) + seconds}});
+    }),
+    advanceSfb7: (step, finished = false,playerId) => serial(async () => {
+      const round = state.sfb7;
+      if (!activeTrailerRound(state.phase,round) || !round?.queue || round.finished || !step || step !== round.step) return;
+      if (finished && ((!state.demo && !round.queue[round.index]?.youtube) ||
+          (round.player && round.player.id !== playerId))) return;
+      await advanceTrailer(round);
+    }),
+    finishTrailerStage: () => serial(async () => {
+      const round = state.sfb7;
+      if (!round || !activeTrailerRound(state.phase,round)) throw new Error('No trailer stage is open.');
+      if (round.kind !== 'runoff' && round.wildcards.length !== state.rules.sfb7Wildcards) throw new Error('Complete the shortlist first.');
+      update({sfb7:{...round,finished:true,loading:false,notice:'Trailer stage ended by the conductor.'}});
+      if (state.phase === 'trailers') await publish(trailerBallotIds(round),1);
+    }),
+    reportTrailer: (step,id,status,position,duration) => serial(async () => {
+      const round = state.sfb7;
+      if (!activeTrailerRound(state.phase,round) || !round?.queue || round.finished || step !== round.step ||
+          typeof id !== 'string' || !/^[a-z0-9-]{8,60}$/i.test(id) || !['ready','playing','blocked','waiting','failed'].includes(status)) return;
+      if (round.player && round.player.id !== id && now() - round.player.seenAt < 12000) return;
+      if (status === 'failed') {
+        await advanceTrailer(round,'The trailer could not play on the overlay.');
+        return;
+      }
+      update({sfb7:{...round,player:{id,status,seenAt:now(),position:Number.isFinite(position) && position >= 0 ? position : null,
+        duration:Number.isFinite(duration) && duration > 0 ? duration : null}}});
+    }),
+    retryTrailer: step => serial(() => {
+      const round = state.sfb7;
+      if (!activeTrailerRound(state.phase,round) || round?.finished || !step || step !== round?.step) return;
+      update({sfb7:{...round,step:randomUUID(),seekSeconds:0,seekTo:null,stepStartedAt:now(),player:null}});
     }),
     spinWheel: () => serial(() => {
       if (state.phase !== 'wheel' || state.wheel.startedAt != null) throw new Error('There is no wheel ready to spin.');
@@ -653,8 +956,10 @@ export function createSession(api, saved, commit, now = Date.now) {
       const target = entries.find((entry,index) => (ticket -= weights[index]) < 0) ?? entries.at(-1);
       const startedAt = now() + 1200;
       const eliminating = mode === 'elimination';
-      const endAt = startedAt + (eliminating ? 4700 : 6500) + randomInt(5000,10001);
-      update({wheel:{...state.wheel,startedAt,endAt,advanceAt:endAt + 1800,
+      const [minimum,maximum] = wheelSpinRange(mode,entries.length);
+      const endAt = startedAt + randomInt(minimum,maximum + 1);
+      const quickElimination = eliminating && entries.length > 2;
+      update({wheel:{...state.wheel,startedAt,endAt,advanceAt:endAt + (quickElimination ? 1200 : 1800),
         ...(eliminating ? {targetId:target.id} : {winnerId:target.id})}});
     }),
     recover: id => serial(async () => {
@@ -684,7 +989,24 @@ export function createSession(api, saved, commit, now = Date.now) {
       if (state.phase !== 'publish-error') throw new Error('There is no failed publication.');
       update({phase:state.publication?.returnPhase ?? 'idle',publication:null,error:null,uncertain:false});
     }),
+    retryResults: () => serial(() => {
+      if (!state.resultsError || !pollPhases.includes(state.phase)) throw new Error('There is no result lookup to retry.');
+      resultsFailures = 0;
+      update({resultsError:false,error:null});
+    }),
+    endWithoutResults: () => serial(() => {
+      if (!state.resultsError || !pollPhases.includes(state.phase)) throw new Error('There is no failed result lookup.');
+      update({phase:'complete',resultsError:false,error:null,winner:null,winners:[]});
+    }),
     tick: () => {
+      if (state.phase === 'trailers' && state.sfb7.wheel?.advanceAt <= now()) {
+        return serial(() => {
+          const round = state.sfb7;
+          if (state.phase !== 'trailers' || !(round.wheel?.advanceAt <= now())) return;
+          const next = {...round,wheel:null,wildcards:[...round.wildcards,round.wheel.winnerId]};
+          update({sfb7:next.wildcards.length < state.rules.sfb7Wildcards ? startWildcardSpin(next,round.wheel) : next});
+        });
+      }
       if (state.phase === 'wheel' && (state.wheel.advanceAt ?? state.wheel.endAt ?? Infinity) <= now()) {
         return serial(() => {
           if (state.phase !== 'wheel' || (state.wheel.advanceAt ?? state.wheel.endAt ?? Infinity) > now()) return;
@@ -692,7 +1014,8 @@ export function createSession(api, saved, commit, now = Date.now) {
           const eliminated = wheel.entries.find(entry => entry.id === wheel.targetId);
           if (wheel.mode === 'elimination' && eliminated) {
             const entries = wheel.entries.filter(entry => entry.id !== eliminated.id);
-            const next = {entries,mode:wheel.mode,unit:wheel.unit,lastEliminated:eliminated.title,lastEliminatedId:eliminated.id};
+            const next = {entries,mode:wheel.mode,unit:wheel.unit,lastEliminated:eliminated.title,lastEliminatedId:eliminated.id,
+              startTurn:wheelLandingTurn(wheel)};
             if (entries.length > 1) update({wheel:next});
             else update({phase:'complete',winner:entries[0].title,winners:entries,wheel:{...next,winnerId:entries[0].id,advanceAt:now()}});
             return;
@@ -701,10 +1024,18 @@ export function createSession(api, saved, commit, now = Date.now) {
           update({phase:'complete',winner:winner.title,winners:[winner]});
         });
       }
-      if (!pollPhases.includes(state.phase) || state.polls.at(-1).endTime * 1000 > now()) return;
+      if (state.phase === 'runoff' && state.sfb7?.timing === 'during' && state.sfb7.queue && !state.sfb7.finished &&
+          state.polls[1].endTime * 1000 - now() <= 60000) {
+        return serial(() => {
+          if (state.phase === 'runoff' && !state.sfb7?.finished && state.sfb7?.timing === 'during') {
+            update({sfb7:{...state.sfb7,finished:true,notice:'Trailers ended to leave time to vote.'}});
+          }
+        });
+      }
+      if (state.resultsError || !pollPhases.includes(state.phase) || state.polls.at(-1).endTime * 1000 > now()) return;
       return serial(async () => {
         const {phase} = state;
-        if (!pollPhases.includes(phase)) return;
+        if (state.resultsError || !pollPhases.includes(phase)) return;
         const current = state.polls.at(-1);
         if (current.endTime * 1000 > now()) return;
         try {
@@ -718,10 +1049,28 @@ export function createSession(api, saved, commit, now = Date.now) {
           if (current.blindOptions && new Set(summary.options.map(option => option.id)).size !== current.blindOptions.length) {
             throw new Error('The returned ballot does not match the saved Blind Booking choices.');
           }
+          resultsFailures = 0;
           function saveResults() {
             const polls = [...state.polls];
             polls[index] = {...current,results:summary,closedAt:now()};
             update({polls,error:null});
+          }
+          if (phase === 'first' && isSfb7(state.rules)) {
+            const leaders = summary.options.filter(option => option.votes > 0)
+              .sort((a,b) => b.votes - a.votes);
+            const chat = [];
+            while (chat.length < 2 && leaders.length) {
+              const tied = leaders.filter(option => option.votes === leaders[0].votes);
+              const draw = tied[randomInt(tied.length)];
+              chat.push(draw.id);
+              leaders.splice(leaders.indexOf(draw),1);
+            }
+            summary.advanced = chat;
+            summary.advanceLabel = 'Chat finalists';
+            saveResults();
+            update(chat.length === 2 ? {phase:'trailers',sfb7:{chat,conductor:null,wildcards:[],wheel:null,queue:null}}
+              : {phase:'complete',error:'SFB7 needs votes for at least two titles to select the chat finalists.',winner:null,winners:[]});
+            return;
           }
           const configuredWheel = state.rules.wheelAfter ?? defaults.wheelAfter;
           const wheelAfter = current.demoWheel && state.demo && configuredWheel === 'off' ? 'first' : configuredWheel;
@@ -730,7 +1079,9 @@ export function createSession(api, saved, commit, now = Date.now) {
             const weights = summary.tallies[0] && new Map(summary.tallies[0].options.map(option => [option.id,option.votes]));
             const scored = summary.options.map(option => ({...option,votes:weights ? weights.get(option.id) ?? 0 : option.votes}))
               .filter(option => Number.isFinite(option.votes) && option.votes > 0);
-            const entries = phase === 'runoff' ? limitWheelEntries(scored,state.rules.wheelSize) : scored;
+            const wheelLimit = peopleOnly() ? state.rules.peopleWheelSize ?? (phase === 'runoff' ? state.rules.wheelSize : null) ?? peopleChoiceDefaults.wheelSize :
+              phase === 'runoff' ? state.rules.wheelSize : null;
+            const entries = limitWheelEntries(scored,wheelLimit);
             summary.advanced = entries.map(entry => entry.id);
             summary.advanceLabel = 'On the wheel';
             const polls = [...state.polls];
@@ -760,7 +1111,12 @@ export function createSession(api, saved, commit, now = Date.now) {
             summary.advanced = ids;
             saveResults();
             if (ids.length >= 2) {
-              await publish(ids, 1);
+              const timing = allowsRunoffTrailers(state.rules) && state.rules.runoffTrailers;
+              if (['before','during'].includes(timing) && ids.some(id => !textChoice(id))) {
+                update({phase:'trailers',sfb7:{kind:'runoff',timing,ballotIds:ids,queue:null}});
+              } else {
+                await publish(ids,1);
+              }
             } else {
               const winners = ids.length === 1 ? summary.options.filter(option => String(option.id) === String(ids[0])) : [];
               update({phase:'complete', error:null, winner:winners.map(movie => movie.title).join(' / ') || null,winners});
@@ -774,8 +1130,8 @@ export function createSession(api, saved, commit, now = Date.now) {
             const leaders = contenders.filter(option => best > 0 && option.votes === best);
             summary.leaders = leaders.map(option => option.id);
             const margin = state.rules.tiebreakMargin ?? defaults.tiebreakMargin;
-            const automatic = state.rules.autoTiebreak ?? defaults.autoTiebreak;
-            if (phase === 'runoff' && automatic && margin > 0 && best > 0) {
+            const automatic = isSfb7(state.rules) ? sfb7ExactTiebreak(state.rules) : state.rules.autoTiebreak ?? defaults.autoTiebreak;
+            if (phase === 'runoff' && !isSfb7(state.rules) && automatic && margin > 0 && best > 0) {
               const total = (lastTally?.options ?? summary.options).reduce((sum,option) => sum + option.votes,0);
               const qualifiers = contenders.filter(option => option.votes > 0 &&
                 (best - option.votes) * 100 / total <= margin);
@@ -790,7 +1146,8 @@ export function createSession(api, saved, commit, now = Date.now) {
             update({phase:'complete', error:null, winner:leaders.map(option => option.title).join(' / ') || null,winners:leaders});
           }
         } catch (error) {
-          update({error:error.message});
+          const terminal = [401,403,404,410].includes(error.status) || ++resultsFailures >= 3;
+          if (terminal || state.error !== error.message) update({error:error.message,resultsError:terminal});
         }
       });
     }

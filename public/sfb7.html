@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SFB7 Mode · Conductor’s Booth</title>
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/sfb7.css">
+  <script type="module" src="/sfb7.js"></script>
+</head>
+<body class="sfb7-overlay">
+  <iframe id="sfb7-main-overlay" title="SFB7 requests and voting" hidden></iframe>
+  <main id="sfb7-stage" hidden>
+    <header class="sfb7-stage-header">
+      <div><p>Conductor’s Booth</p><h1 id="stage-title">SFB7 shortlist</h1></div>
+      <div class="sfb7-stage-controls">
+        <strong id="stage-meta"></strong>
+        <span id="stage-vote-info" hidden></span>
+        <span id="stage-next" hidden></span>
+        <button type="button" id="stage-wheel-sound" hidden>Enable wheel sound</button>
+      </div>
+    </header>
+    <div class="sfb7-stage-body">
+      <section id="stage-screen" aria-label="Trailer screen">
+        <div id="stage-player"></div>
+        <div id="stage-caption">
+          <strong id="stage-caption-title"></strong>
+          <p id="stage-caption-detail"></p>
+          <button type="button" class="primary" id="stage-play" hidden>Play trailer</button>
+        </div>
+      </section>
+      <section id="stage-pick-reveal" aria-label="SFB7 picks" hidden>
+        <ol id="stage-pick-cards"></ol>
+      </section>
+      <section id="stage-wheel" class="weighted-wheel" hidden></section>
+      <ol id="stage-lineup" class="sfb7-finalists" aria-label="Finalists"></ol>
+    </div>
+  </main>
+</body>
+</html>

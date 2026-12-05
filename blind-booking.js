@@ -131,7 +131,7 @@ export function blindOverlay({phase,requests,polls,winner,winners,wheel}) {
     ...(blindReveal ? {blindReveal} : {}),
     polls:polls.map(poll => ({id:poll.id,title:poll.title,endTime:poll.endTime,type:poll.type,closedAt:poll.closedAt,demoWheel:poll.demoWheel,headToHead:poll.headToHead,
       ids:ids(poll.ids),movies:poll.movies?.map(anonymous),...(poll.results ? {results:results(poll.results)} : {})})),
-    wheel:wheel && {mode:wheel.mode,unit:wheel.unit,startedAt:wheel.startedAt,endAt:wheel.endAt,advanceAt:wheel.advanceAt,
+    wheel:wheel && {mode:wheel.mode,unit:wheel.unit,startTurn:wheel.startTurn,startedAt:wheel.startedAt,endAt:wheel.endAt,advanceAt:wheel.advanceAt,
       winnerId:aliasId(wheel.winnerId),targetId:aliasId(wheel.targetId),lastEliminated:lastEliminated?.alias,
       entries:wheel.entries.map(movie => ({...anonymous(movie),votes:movie.votes,colorIndex:movie.colorIndex}))}};
 }

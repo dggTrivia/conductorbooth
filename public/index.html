@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Conductor’s Booth · Host</title>
   <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/sfb7.css">
   <script src="/host.js" type="module"></script>
 </head>
 <body>
@@ -21,20 +22,45 @@
         <details class="overlay-menu">
           <summary>OBS overlays</summary>
           <div class="overlay-menu-panel">
-            <label class="poll-check"><input id="overlay-standby" type="checkbox" checked> Show standby screen between rounds</label>
-            <label class="poll-check"><input id="overlay-static-marbles" type="checkbox"> Turn off falling marbles</label>
-            <div><a href="/overlay" target="_blank" rel="noopener">Default<small class="overlay-size">Width × height: 640 × 1080 px</small></a><button type="button" data-copy="/overlay" aria-label="Copy Default overlay URL">Copy URL</button></div>
-            <div><a href="/overlay?style=glass" target="_blank" rel="noopener">Glass<small class="overlay-size">Width × height: 640 × 1080 px</small></a><button type="button" data-copy="/overlay?style=glass" aria-label="Copy Glass overlay URL">Copy URL</button></div>
-            <div><a href="/overlay?style=wide_glass" target="_blank" rel="noopener">Wide Glass<small class="overlay-size">Width × height: 1280 × 1080 px</small></a><button type="button" data-copy="/overlay?style=wide_glass" aria-label="Copy Wide Glass overlay URL">Copy URL</button></div>
-            <div><a href="/overlay?style=expanded" target="_blank" rel="noopener">Wide default<small class="overlay-size">Width × height: 840 × 1080 px</small></a><button type="button" data-copy="/overlay?style=expanded" aria-label="Copy Wide default overlay URL">Copy URL</button></div>
-            <div><a href="/overlay?style=1080p" target="_blank" rel="noopener">1080p<small class="overlay-size">Width × height: 1920 × 1080 px</small></a><button type="button" data-copy="/overlay?style=1080p" aria-label="Copy 1080p overlay URL">Copy URL</button></div>
-            <div><a href="/overlay?style=ribbon" target="_blank" rel="noopener">Movie ribbon<small class="overlay-size">Width × height: 1920 × 1080 px</small></a><button type="button" data-copy="/overlay?style=ribbon" aria-label="Copy movie ribbon overlay URL">Copy URL</button></div>
-            <div><a href="/overlay?style=ribbon&amp;ribbon_rules" target="_blank" rel="noopener">Ribbon + rules<small class="overlay-size">Width × height: 1920 × 1080 px</small></a><button type="button" data-copy="/overlay?style=ribbon&amp;ribbon_rules" aria-label="Copy ribbon with rules overlay URL">Copy URL</button></div>
-            <section class="overlay-wheel-menu" aria-label="Wheel finale source">
-              <div><a href="/overlay?style=wheel" target="_blank" rel="noopener">Wheel finale<small class="overlay-size">1920 × 1080 px · Shows when the wheel is ready</small></a><button type="button" data-copy="/overlay?style=wheel" aria-label="Copy wheel overlay URL">Copy URL</button></div>
-              <label class="poll-check"><input id="overlay-wheel-standby" type="checkbox"> Show standby when the wheel is idle</label>
-            </section>
-            <p class="help overlay-size-help">Use these dimensions in the OBS Browser Source properties. The ribbons sit at the bottom of a transparent full-size canvas.</p>
+            <p class="help overlay-menu-intro">Copy a URL into an OBS Browser Source and use the listed width and height.</p>
+            <div class="overlay-menu-grid">
+              <section class="overlay-menu-group" aria-labelledby="overlay-layouts-heading">
+                <h2 id="overlay-layouts-heading">Main layouts</h2>
+                <p class="help">Pick one for regular polls, Blind Booking, People’s Choice, or Marbles.</p>
+                <div class="overlay-layout-list">
+                  <div class="overlay-source-row"><a href="/overlay" target="_blank" rel="noopener">Default<small class="overlay-size">640 × 1080 px</small></a><button type="button" data-copy="/overlay" aria-label="Copy Default overlay URL">Copy URL</button></div>
+                  <div class="overlay-source-row"><a href="/overlay?style=glass" target="_blank" rel="noopener">Glass<small class="overlay-size">640 × 1080 px</small></a><button type="button" data-copy="/overlay?style=glass" aria-label="Copy Glass overlay URL">Copy URL</button></div>
+                  <div class="overlay-source-row"><a href="/overlay?style=expanded" target="_blank" rel="noopener">Wide default<small class="overlay-size">840 × 1080 px</small></a><button type="button" data-copy="/overlay?style=expanded" aria-label="Copy Wide default overlay URL">Copy URL</button></div>
+                  <div class="overlay-source-row"><a href="/overlay?style=wide_glass" target="_blank" rel="noopener">Wide Glass<small class="overlay-size">1280 × 1080 px</small></a><button type="button" data-copy="/overlay?style=wide_glass" aria-label="Copy Wide Glass overlay URL">Copy URL</button></div>
+                  <div class="overlay-source-row"><a href="/overlay?style=1080p" target="_blank" rel="noopener">1080p<small class="overlay-size">1920 × 1080 px</small></a><button type="button" data-copy="/overlay?style=1080p" aria-label="Copy 1080p overlay URL">Copy URL</button></div>
+                  <div class="overlay-source-row"><a href="/overlay?style=ribbon" target="_blank" rel="noopener">Ribbon<small class="overlay-size">1920 × 1080 px · Bottom strip</small></a><button type="button" data-copy="/overlay?style=ribbon" aria-label="Copy movie ribbon overlay URL">Copy URL</button></div>
+                  <div class="overlay-source-row"><a href="/overlay?style=ribbon&amp;ribbon_rules" target="_blank" rel="noopener">Ribbon + rules<small class="overlay-size">1920 × 1080 px · Bottom strip</small></a><button type="button" data-copy="/overlay?style=ribbon&amp;ribbon_rules" aria-label="Copy ribbon with rules overlay URL">Copy URL</button></div>
+                </div>
+                <details class="overlay-layout-options">
+                  <summary>Main layout options</summary>
+                  <label class="poll-check"><input id="overlay-standby" type="checkbox" checked> Show standby screen between rounds</label>
+                  <label class="poll-check"><input id="overlay-static-marbles" type="checkbox"> Keep Marbles decorations still</label>
+                </details>
+              </section>
+              <section class="overlay-menu-group" aria-labelledby="overlay-stages-heading">
+                <h2 id="overlay-stages-heading">Dedicated stages</h2>
+                <p class="help">Add the source that matches the mode or feature you’re using.</p>
+                <section class="overlay-stage sfb7-source" aria-label="SFB7 source">
+                  <div class="overlay-source-row"><a href="/sfb7" target="_blank" rel="noopener">SFB7 Mode<small class="overlay-size">1920 × 1080 px · Video and audio</small></a><button type="button" data-copy="/sfb7" aria-label="Copy SFB7 overlay URL">Copy URL</button></div>
+                  <p class="help">One source for the entire SFB7 round, from 1080p requests through the shortlist, wheel, trailers, final vote, and winner.</p>
+                </section>
+                <section class="overlay-stage trailer-source-note" aria-label="Runoff trailer source">
+                  <div class="overlay-source-row"><a href="/trailers" target="_blank" rel="noopener">Runoff trailers<small class="overlay-size">1920 × 1080 px · Video and audio</small></a><button type="button" data-copy="/trailers" aria-label="Copy runoff trailer overlay URL">Copy URL</button></div>
+                  <p class="help">Add this full-screen source alongside your main layout when Runoff trailers is enabled for a regular poll.</p>
+                </section>
+                <p class="help overlay-trailer-api-help" data-trailer-api-note>Automatic trailer lookup for SFB7 and runoffs uses TMDB or YouTube keys.</p>
+                <section class="overlay-stage wheel-source" aria-label="Wheel finale source">
+                  <div class="overlay-source-row"><a href="/overlay?style=wheel" target="_blank" rel="noopener">Wheel finale<small class="overlay-size">1920 × 1080 px · Wheel and audio</small></a><button type="button" data-copy="/overlay?style=wheel" aria-label="Copy wheel overlay URL">Copy URL</button></div>
+                  <p class="help">Use when Wheel finale is enabled in a regular poll.</p>
+                  <label class="poll-check"><input id="overlay-wheel-standby" type="checkbox"> Show standby when the wheel is idle</label>
+                </section>
+              </section>
+            </div>
             <details class="overlay-url-guide">
               <summary>Overlay URL flags</summary>
               <dl>
@@ -42,6 +68,7 @@
                 <dt><code>always_on</code></dt><dd>Shows standby between rounds. On the full wheel source, it shows wheel standby.</dd>
                 <dt><code>static_marbles</code></dt><dd>Keeps the decorative marble border and stops falling marbles on request overlays.</dd>
                 <dt><code>ribbon_rules</code></dt><dd>Adds the round rules to the ribbon.</dd>
+                <dt><code>silent</code></dt><dd>Mutes sound effects on the dedicated Wheel finale source.</dd>
                 <dt><code>wheel=inline</code></dt><dd>Shows the full wheel finale on a poll overlay.</dd>
               </dl>
               <p class="help">Start with <code>?</code> and join additional flags with <code>&amp;</code>.</p>
@@ -54,29 +81,111 @@
     </div>
   </header>
   <main class="desk">
-    <details id="host-round-flow" class="host-round-flow" open hidden>
+    <details id="host-round-flow" class="host-round-flow" hidden>
       <summary>
-        <span>Round flow</span>
+        <span id="host-round-flow-label" class="sr-only">Round flow</span>
+        <span id="host-flow-compact" class="host-flow-compact"></span>
         <span class="host-flow-toggle" aria-hidden="true"><span>Show diagram</span><span>Hide diagram</span></span>
       </summary>
       <ol class="settings-flow" data-round-flow aria-label="Current round flow"></ol>
     </details>
     <section class="heading">
       <div><h1 id="host-title">Movie requests</h1><p id="host-intro">Collect suggestions from Destiny.gg and run the vote on DinkDonk.</p></div>
-      <div class="heading-actions">
-        <div class="round-state" id="phase">Loading</div>
-        <button id="connect-dink" type="button" class="primary" hidden>Add DinkDonk key</button>
-        <button id="start" class="primary" type="submit" form="rules" hidden>Start suggestions</button>
-        <button id="start-demo" type="submit" form="rules" hidden>Try a demo</button>
-        <button id="resume" class="primary" type="submit" form="rules" hidden>Apply rules and reopen</button>
-        <button id="prepare-round" type="button" hidden>Prepare new round</button>
-        <button id="end-demo" type="button" hidden>End demo</button>
+      <div class="heading-controls">
+        <div class="heading-actions">
+          <div class="round-state" id="phase">Loading</div>
+          <button id="connect-required-key" type="button" class="primary" hidden>Add DinkDonk key</button>
+          <button id="start" class="primary" type="submit" form="rules" hidden>Start suggestions</button>
+          <button id="start-demo" type="submit" form="rules" hidden>Try a demo</button>
+          <button id="resume" class="primary" type="submit" form="rules" hidden>Apply rules and reopen</button>
+          <button id="prepare-round" type="button" hidden>Prepare new round</button>
+          <button id="end-demo" type="button" hidden>End demo</button>
+        </div>
+        <div id="setup-publish-plan" class="setup-publish-plan" hidden>
+          <strong id="setup-publish-action"></strong>
+          <span id="setup-publish-target"></span>
+        </div>
+        <div id="setup-api-readiness" class="setup-api-readiness" hidden>
+          <p id="setup-api-blocking" class="help" role="status" hidden></p>
+          <p id="setup-api-limitations" class="help" role="status" hidden></p>
+          <button id="setup-api-link" type="button" class="quiet" hidden>Open API connections</button>
+        </div>
       </div>
     </section>
     <p class="notice" id="notice" role="alert" hidden></p>
-    <p class="update-notice" id="server-update" role="status" hidden>Restart Movie Requests to finish applying the latest update. Your saved round will be kept.</p>
-    <p id="workflow-status" class="workflow-status" role="status"></p>
-    <p id="setup-publish-plan" class="help setup-publish-plan" hidden></p>
+    <div class="update-notice" id="server-update" hidden>
+      <p id="server-update-message" role="status"></p>
+      <button type="button" id="reload-host" hidden>Refresh host page</button>
+    </div>
+    <div class="workflow-next">
+      <p id="workflow-status" class="workflow-status" role="status"></p>
+      <button id="workflow-next-action" type="button" hidden></button>
+    </div>
+    <section id="sfb7-handoff" aria-labelledby="sfb7-title" hidden>
+      <header><div><h2 id="sfb7-title">SFB7 shortlist</h2><p id="sfb7-status" aria-live="polite"></p></div>
+        <a id="trailer-stage-link" href="/sfb7?preview" target="_blank" rel="noopener">Preview SFB7 layout</a>
+      </header>
+      <p id="trailer-player-status" class="sfb7-overlay-note" role="status" hidden></p>
+      <ol id="sfb7-finalists" class="sfb7-finalists"></ol>
+      <section id="sfb7-picker" aria-labelledby="sfb7-pick-label">
+        <h3 id="sfb7-pick-label">Conductor’s pick</h3>
+        <div id="sfb7-pick" role="group" aria-labelledby="sfb7-pick-label"></div>
+      </section>
+      <div class="sfb7-controls">
+        <button type="button" class="primary" id="sfb7-draw">Spin for wildcards</button>
+        <button type="button" class="primary" id="sfb7-find-trailers" hidden>Find trailers</button>
+        <button type="button" id="sfb7-seek" data-seek="10" hidden>+10 seconds</button>
+        <button type="button" id="sfb7-seek-thirty" data-seek="30" hidden>+30 seconds</button>
+        <button type="button" id="trailer-retry" hidden>Retry trailer</button>
+        <button type="button" id="sfb7-skip">Skip trailer</button>
+        <button type="button" id="trailer-finish" hidden>Continue without trailers</button>
+        <a id="sfb7-youtube" target="_blank" rel="noopener" hidden>Open on YouTube</a>
+      </div>
+      <section id="sfb7-review-trailers" aria-labelledby="sfb7-review-heading" hidden>
+        <header>
+          <div>
+            <h3 id="sfb7-review-heading">Review trailers</h3>
+            <p class="help">Preview privately here and choose what plays on the overlay.</p>
+          </div>
+          <p id="sfb7-review-count" role="status"></p>
+        </header>
+        <div class="sfb7-review-grid">
+          <div id="sfb7-review-movies" role="group" aria-label="Finalists"></div>
+          <section id="sfb7-review-options-panel" aria-labelledby="sfb7-review-movie-title">
+            <h4 id="sfb7-review-movie-title"></h4>
+            <div id="sfb7-review-options"></div>
+            <a id="sfb7-review-imdb" target="_blank" rel="noopener">Look up trailers on IMDb</a>
+            <div class="trailer-review-tools">
+              <label for="trailer-custom-url">Use another YouTube trailer</label>
+              <div><input id="trailer-custom-url" type="text" placeholder="Paste a YouTube link" maxlength="300">
+                <button id="trailer-add-link" type="button">Use link</button></div>
+              <button id="trailer-review-skip" type="button">Skip this trailer</button>
+            </div>
+          </section>
+          <section id="sfb7-review-preview" aria-labelledby="sfb7-preview-title" hidden>
+            <div><h4 id="sfb7-preview-title"></h4><button id="sfb7-close-preview" type="button">Close preview</button></div>
+            <div id="sfb7-preview-player"></div>
+          </section>
+        </div>
+        <div id="sfb7-review-actions"><p id="trailer-total"></p><p class="help">Show the video and audio source in OBS before playing.</p><button type="button" class="primary" id="sfb7-play">Play all trailers</button></div>
+      </section>
+      <div class="sfb7-trailer-settings">
+        <label id="trailer-timeline" class="sfb7-volume" for="trailer-position" hidden>
+          <span>Playback position <output id="trailer-time" for="trailer-position"></output></span>
+          <input type="range" id="trailer-position" min="0" step="1" value="0">
+        </label>
+        <section id="sfb7-sources" aria-labelledby="sfb7-source-title" hidden>
+          <h3 id="sfb7-source-title">Trailer sources</h3>
+          <p id="sfb7-source-current" role="status"></p>
+          <div id="sfb7-source-options" role="group" aria-labelledby="sfb7-source-title"></div>
+          <a id="sfb7-imdb" target="_blank" rel="noopener">IMDb videos · External</a>
+        </section>
+        <label class="sfb7-volume" for="sfb7-volume">
+          <span>Trailer volume <output id="sfb7-volume-value" for="sfb7-volume">100%</output></span>
+          <input type="range" id="sfb7-volume" min="0" max="100" value="100">
+        </label>
+      </div>
+    </section>
     <section id="marbles-handoff" class="marbles-handoff" aria-labelledby="marbles-handoff-title" hidden>
       <div class="marbles-handoff-header">
         <h2 id="marbles-handoff-title">Marbles lineup ready</h2>
@@ -118,7 +227,8 @@
     <section id="host-wheel" class="weighted-wheel" aria-label="Weighted wheel" hidden></section>
     <div id="wheel-controls" class="wheel-controls" hidden>
       <button id="spin-wheel" type="button" class="primary">Spin weighted wheel</button>
-      <label class="poll-check"><input id="wheel-sound" type="checkbox" checked> Wheel sound on this page</label>
+      <label class="poll-check"><input id="wheel-sound" type="checkbox"> Wheel sound on this page</label>
+      <p id="wheel-obs-reminder" class="help"><strong>Before spinning, show the Wheel finale source in OBS.</strong> Use the <a href="/overlay?style=wheel&amp;preview" target="_blank" rel="noopener">1920 × 1080 wheel overlay</a>.</p>
     </div>
     <form id="recovery" class="recovery publish-recovery" hidden>
       <h2>Recover publication</h2>
@@ -130,6 +240,14 @@
         <button id="abort" type="button" class="quiet">End this round</button>
       </div>
     </form>
+    <section id="results-recovery" class="recovery publish-recovery" hidden>
+      <h2>Vote results unavailable</h2>
+      <p class="help">Check the poll and API connection in DinkDonk. Retry the result lookup here, or end the round without a winner.</p>
+      <div class="compact-form">
+        <button id="retry-results" type="button">Retry results</button>
+        <button id="end-without-results" type="button" class="quiet">End without a winner</button>
+      </div>
+    </section>
     <div class="layout">
       <div class="host-main">
       <section id="polls" class="polls" aria-label="Poll history" hidden></section>
@@ -210,6 +328,11 @@
       </div>
       <aside class="setup" id="round-controls" aria-labelledby="setup-title">
         <div class="setup-head"><h2 id="setup-title">Round setup</h2><span id="setup-status">Editable</span></div>
+        <div class="setup-round-mode" id="setup-round-mode" hidden>
+          <div class="setup-round-mode-heading"><span id="setup-round-mode-label">Current setup</span><strong id="setup-round-mode-name"></strong></div>
+          <p class="help" id="setup-round-mode-detail"></p>
+        </div>
+        <section id="obs-checklist" class="obs-checklist" aria-label="OBS sources for this round"></section>
         <button id="review-all-settings" class="review-all-settings" type="button" aria-haspopup="dialog">Review all settings</button>
         <p id="setup-save-status" class="help" role="status" hidden></p>
         <div class="session-actions" id="session-actions" hidden>
@@ -248,63 +371,131 @@
           <button type="submit" aria-label="Apply viewer limit">Apply limit</button>
           <p id="active-viewer-limit" class="help" role="status"></p>
         </form>
-        <form id="rules">
+        <form id="rules" novalidate>
           <fieldset id="controls">
             <legend class="sr-only">Round rules</legend>
             <div id="quick-settings">
-              <div class="field">
-                <label for="marbles-mode">Round format</label>
-                <select name="marblesMode" id="marbles-mode" aria-describedby="marbles-mode-help">
-                  <option value="off">DinkDonk polls</option>
-                  <option value="titles">Marbles · Approved titles</option>
-                  <option value="play">Marbles · !play signups</option>
-                </select>
-                <p class="help" id="marbles-mode-help"></p>
+              <section class="round-mode-picker" aria-labelledby="round-mode-heading">
+                <h3 id="round-mode-heading">Round format</h3>
+                <input type="hidden" name="marblesMode">
+                <input type="hidden" name="ballotMode">
+                <input type="hidden" name="blindBooking">
+                <div class="round-mode-grid" role="group" aria-labelledby="round-mode-heading">
+                  <button type="button" data-round-mode="standard" aria-pressed="true"><strong>DinkDonk polls</strong><small>Vote on titles</small></button>
+                  <button type="button" data-round-mode="blind" aria-pressed="false"><strong>Blind Booking</strong><small>Vote on clues</small></button>
+                  <button type="button" data-round-mode="people" aria-pressed="false"><strong>People’s Choice</strong><small>Vote for a viewer</small></button>
+                  <button type="button" data-round-mode="sfb7" aria-pressed="false"><strong>SFB7</strong><small>Picks, wheel, trailers</small></button>
+                  <button type="button" data-round-mode="titles" aria-pressed="false"><strong>Marbles · Titles</strong><small>Race approved titles</small></button>
+                  <button type="button" data-round-mode="play" aria-pressed="false"><strong>Marbles · !play</strong><small>Race chat signups</small></button>
+                </div>
+                <p class="help" id="round-format-lock" hidden></p>
+              </section>
+              <div id="format-options">
+                <div class="field" id="sfb7-settings" hidden>
+                  <p class="sfb7-overlay-note sfb7-source"><strong>Use SFB7 Mode in OBS.</strong> <a href="/sfb7?preview" target="_blank" rel="noopener">Preview layout</a>. This single 1920 × 1080 Browser Source covers requests through the winner reveal, with its own wheel and trailers. Enable wheel sound on the source if prompted.</p>
+                  <p class="help" data-trailer-api-note></p>
+                  <button type="button" class="quiet trailer-api-link" data-open-trailer-api hidden>Open API connections</button>
+                  <fieldset>
+                    <legend>Wheel wildcards</legend>
+                    <div class="setup-segments">
+                      <label><input type="radio" name="sfb7Wildcards" value="1" checked><span>1 wildcard</span></label>
+                      <label><input type="radio" name="sfb7Wildcards" value="2"><span>2 wildcards</span></label>
+
               </div>
-              <div class="field" id="approval-setting">
-                <label for="mode">Approval mode</label>
-                <select name="mode" id="mode"><option value="manual">Review eligible requests</option><option value="auto">Auto-approve eligible requests</option></select>
+                </fieldset>
+                <p class="help">Every remaining title has the same odds. The final is a two-minute, single-choice vote.</p>
               </div>
-              <div class="field" id="ballot-mode-setting">
-                <label for="ballot-mode">Ballot entries</label>
-                <select id="ballot-mode" name="ballotMode" aria-describedby="ballot-entries-help">
-                  <option value="movies">Title requests + host picks</option>
-                  <option value="people">People’s choices only</option>
-                </select>
-                <p id="ballot-entries-help" class="help">Approved requests go on the ballot. Only the host can add a viewer’s Choice entry.</p>
+              <fieldset id="blind-clues" class="blind-clues field" hidden>
+                <legend>Clues on the ballot</legend>
+                <label class="poll-check"><input type="checkbox" data-blind-clue="genre" checked> Genre</label>
+                <label class="poll-check"><input type="checkbox" data-blind-clue="runtime" checked> Runtime band</label>
+                <label class="poll-check"><input type="checkbox" data-blind-clue="score" checked> TMDB score</label>
+                <label class="poll-check"><input type="checkbox" data-blind-clue="language" checked> Original language</label>
+                <label class="poll-check"><input type="checkbox" data-blind-clue="certification" checked> US age rating</label>
+                <label class="poll-check"><input type="checkbox" data-blind-clue="keywords" checked> Plot keywords</label>
+                <label class="poll-check"><input type="checkbox" data-blind-clue="decade"> Release decade</label>
+              </fieldset>
               </div>
-              <div id="blind-booking-settings" class="field">
-                <label for="ballot-format">Ballot format</label>
-                <select id="ballot-format" name="blindBooking" aria-describedby="blind-booking-help">
-                  <option value="false">Standard · Show titles</option>
-                  <option value="true">Blind Booking · Show clues</option>
-                </select>
-                <p id="blind-booking-help" class="help">Standard shows titles. Blind Booking shows clues and reveals the winning title at the end.</p>
-                <fieldset id="blind-clues" class="blind-clues" hidden>
-                  <legend>Clues on the ballot</legend>
-                  <label class="poll-check"><input type="checkbox" data-blind-clue="genre" checked> Genre</label>
-                  <label class="poll-check"><input type="checkbox" data-blind-clue="runtime" checked> Runtime band</label>
-                  <label class="poll-check"><input type="checkbox" data-blind-clue="score" checked> TMDB score</label>
-                  <label class="poll-check"><input type="checkbox" data-blind-clue="language" checked> Original language</label>
-                  <label class="poll-check"><input type="checkbox" data-blind-clue="certification" checked> US age rating</label>
-                  <label class="poll-check"><input type="checkbox" data-blind-clue="keywords" checked> Plot keywords</label>
-                  <label class="poll-check"><input type="checkbox" data-blind-clue="decade"> Release decade</label>
+              <div id="round-finish-options">
+                <section class="wheel-setup" aria-labelledby="wheel-setup-title" hidden>
+                  <header class="wheel-setup-heading">
+                    <svg viewBox="0 0 28 28" width="26" height="26" aria-hidden="true" focusable="false">
+                      <circle class="wheel-icon-base" cx="14" cy="15" r="10" stroke="currentColor" stroke-width="1.4"/>
+                      <path d="M14 15V5a10 10 0 0 1 10 10ZM14 15v10A10 10 0 0 1 4 15Z" fill="currentColor"/>
+                      <circle class="wheel-icon-base" cx="14" cy="15" r="2" stroke="currentColor"/>
+                      <path d="M11 2h6l-3 5Z" fill="#ffd28a"/>
+                    </svg>
+                    <h3 id="wheel-setup-title">Wheel finale</h3><span id="wheel-setup-state">Off</span>
+                  </header>
+                  <div id="wheel-setup-fields">
+                    <fieldset class="field" aria-describedby="wheel-plan">
+                      <legend class="sr-only">Wheel timing</legend>
+                      <div class="setup-segments">
+                        <label><input type="radio" name="wheelAfter" value="off" checked><span>Off</span></label>
+                        <label><input type="radio" name="wheelAfter" value="first"><span>After first vote</span></label>
+                        <label><input type="radio" name="wheelAfter" value="second"><span>After ranked vote</span></label>
+
+              </div>
+                    <p class="help" id="wheel-plan"></p>
+                  </fieldset>
+                  <fieldset class="field" id="wheel-mode-field" aria-describedby="wheel-mode-help" hidden>
+                    <legend>Wheel mode</legend>
+                    <div class="setup-segments">
+                      <label><input type="radio" name="wheelMode" value="winner" checked><span>First spin wins</span></label>
+                      <label><input type="radio" name="wheelMode" value="elimination"><span>Last one standing</span></label>
+                    </div>
+                    <p class="help" id="wheel-mode-help"></p>
+                  </fieldset>
+                  <div id="wheel-ranked-spots"></div>
+                  <div class="field" id="people-wheel-size-field" hidden>
+                    <label for="people-wheel-size">People’s Choice wheel spots</label>
+                    <input id="people-wheel-size" name="peopleWheelSize" type="number" min="2" max="50" placeholder="10" aria-describedby="people-wheel-size-help">
+                    <p id="people-wheel-size-help" class="help">Everyone can enter the first poll. Only the highest-scoring viewers reach the wheel. Ties at the cutoff are decided by a draw.</p>
+                  </div>
+                  <div class="field" id="wheel-size-field" hidden>
+                    <label for="wheel-size">Wheel spots after the ranked vote</label>
+                    <input id="wheel-size" name="wheelSize" type="number" min="2" max="9007199254740991" placeholder="All scored choices" aria-describedby="wheel-size-help">
+                    <p id="wheel-size-help" class="help">The highest-scoring choices reach the wheel. A random draw fills the last spots if scores tie at the cutoff.</p>
+                  </div>
+                </div>
+              </section>
+                <fieldset id="runoff-trailer-settings" class="runoff-trailer-setup" aria-describedby="runoff-trailer-help" hidden>
+                  <legend>Runoff trailers</legend>
+                  <div class="setup-segments">
+                    <label><input type="radio" name="runoffTrailers" value="off" checked><span>Off</span></label>
+                    <label><input type="radio" name="runoffTrailers" value="before"><span>Before voting</span></label>
+                    <label><input type="radio" name="runoffTrailers" value="during"><span>During voting</span></label>
+                  </div>
+                  <div id="runoff-trailer-help">
+                    <p class="help" id="runoff-trailer-off">Play trailers for the finalists before or during the second poll.</p>
+                    <div class="trailer-source-note runoff-trailer-note" id="runoff-trailer-obs" hidden>
+                      <p class="help"><strong>Enable the <a href="/trailers?preview" target="_blank" rel="noopener">Runoff trailers</a> source in OBS.</strong> Add it as a separate 1920 × 1080 Browser Source with audio. Use your main overlay for voting and results.</p>
+                      <p class="help" id="runoff-trailer-timing-help" aria-live="polite"></p>
+                      <p class="help" data-trailer-api-note></p>
+                      <button type="button" class="quiet trailer-api-link" data-open-trailer-api hidden>Open API connections</button>
+                    </div>
+                  </div>
                 </fieldset>
               </div>
-              <div class="field" id="media-setting">
-                <label for="media-mode">Accept requests for</label>
-                <select id="media-mode" name="mediaMode" aria-describedby="media-help">
-                  <option value="movie">Movies only</option>
-                  <option value="mixed">Movies and TV shows</option>
-                  <option value="tv">TV shows only</option>
-                </select>
+              <fieldset class="field" id="approval-setting">
+                <legend>Approval mode</legend>
+                <div class="setup-segments">
+                  <label><input type="radio" name="mode" value="manual" checked><span>Manual review</span></label>
+                  <label><input type="radio" name="mode" value="auto"><span>Auto-approve</span></label>
+                </div>
+              </fieldset>
+              <fieldset class="field" id="media-setting" aria-describedby="media-help">
+                <legend>Accept requests for</legend>
+                <div class="setup-segments">
+                  <label><input type="radio" name="mediaMode" value="movie" checked><span>Movies</span></label>
+                  <label><input type="radio" name="mediaMode" value="mixed"><span>Movies + TV</span></label>
+                  <label><input type="radio" name="mediaMode" value="tv"><span>TV only</span></label>
+                </div>
                 <p id="media-help" class="help" hidden></p>
-              </div>
-              <div class="field-pair" id="limit-settings">
+              </fieldset>
+              <div class="field" id="limit-settings">
                 <label>Max approved per viewer<input name="perPerson" type="number" min="1" max="1000" placeholder="Unlimited" aria-describedby="viewer-limit-help"></label>
-                <label id="auto-publish-setting">Auto-publish after<input name="autoAt" type="number" min="2" placeholder="Manual" aria-describedby="auto-publish-help"></label>
               </div>
-              <p class="help" id="auto-publish-help">Auto-publish counts approved titles. Leave blank to publish manually.</p>
               <p id="viewer-limit-help" class="help"></p>
               <div class="field-pair quick-eligibility" id="quick-eligibility-rules">
                 <label>Max runtime <span>(min)</span><input name="runtime" type="number" min="1" max="10000" list="runtime-presets" placeholder="Any"></label>
@@ -314,124 +505,19 @@
                 <label for="maxShowings">Max past showings</label>
                 <input id="maxShowings" name="maxShowings" type="number" min="0" max="100000" placeholder="Off">
               </div>
-            </div>
-            <div class="wheel-setup">
-              <button id="wheel-setup-toggle" class="wheel-setup-toggle" type="button" aria-expanded="false" aria-controls="wheel-setup-fields" aria-describedby="wheel-intro">
-                <svg viewBox="0 0 28 28" width="26" height="26" aria-hidden="true" focusable="false">
-                  <circle class="wheel-icon-base" cx="14" cy="15" r="10" stroke="currentColor" stroke-width="1.4"/>
-                  <path d="M14 15V5a10 10 0 0 1 10 10ZM14 15v10A10 10 0 0 1 4 15Z" fill="currentColor"/>
-                  <circle class="wheel-icon-base" cx="14" cy="15" r="2" stroke="currentColor"/>
-                  <path d="M11 2h6l-3 5Z" fill="#ffd28a"/>
-                </svg>
-                <span>Wheel finale</span><span id="wheel-setup-state">Off</span>
-              </button>
-              <p class="help" id="wheel-intro">If enabled, vote results set the odds on a wheel that picks the winner.</p>
-              <div id="wheel-setup-fields" hidden>
-                <div class="field">
-                  <label for="wheel-after">Finish the round</label>
-                  <select id="wheel-after" name="wheelAfter" aria-describedby="wheel-plan">
-                    <option value="off">Standard poll and tiebreaker</option>
-                    <option value="second">First vote → Ranked vote → Wheel</option>
-                    <option value="first">First vote → Wheel</option>
-                  </select>
-                  <p class="help" id="wheel-plan"></p>
+              <div id="auto-publish-quick">
+                <label id="auto-publish-setting">Auto-publish after<input name="autoAt" type="number" min="2" max="9007199254740991" placeholder="Manual" aria-describedby="auto-publish-help"></label>
+                <div class="auto-presets" role="group" aria-label="Auto-publish presets">
+                  <button type="button" data-auto-at="">Manual</button>
+                  <button type="button" data-auto-at="10">10</button>
+                  <button type="button" data-auto-at="20">20</button>
+                  <button type="button" data-auto-at="30">30</button>
                 </div>
-                <div class="field" id="wheel-mode-field" hidden>
-                  <label for="wheel-mode">Wheel mode</label>
-                  <select id="wheel-mode" name="wheelMode" aria-describedby="wheel-mode-help">
-                    <option value="winner">First spin wins</option>
-                    <option value="elimination">Last one standing wins</option>
-                  </select>
-                  <p class="help" id="wheel-mode-help"></p>
-                </div>
-                <div class="field" id="wheel-size-field" hidden>
-                  <label for="wheel-size">Wheel spots after the ranked vote</label>
-                  <input id="wheel-size" name="wheelSize" type="number" min="2" max="9007199254740991" placeholder="All scored choices" aria-describedby="wheel-size-help">
-                  <p id="wheel-size-help" class="help">The highest-scoring choices reach the wheel. A random draw fills the last spots if scores tie at the cutoff.</p>
-                </div>
+                <p class="help" id="auto-publish-help">Counts approved titles. Leave blank to publish manually.</p>
               </div>
             </div>
             <datalist id="runtime-presets"><option value="90"><option value="120"><option value="150"><option value="180"></datalist>
             <datalist id="month-presets"><option value="12"><option value="18"><option value="24"><option value="36"></datalist>
-            <details id="rule-editor" class="rule-editor">
-              <summary><span id="rule-editor-label">Advanced settings</span></summary>
-              <details class="rule-group" id="years-group">
-                <summary>Release years <span id="year-summary">Any year</span></summary>
-                <div class="section-reset"><button type="button" class="quiet" data-reset-section="years" aria-label="Reset release years">Reset</button></div>
-                <div class="field"><label for="year-preset">Fill from a preset</label><select id="year-preset"><option value="">Choose a range</option></select></div>
-                <div class="field-pair">
-                  <label>From year<input name="yearFrom" type="number" min="1800" max="2199" placeholder="Any"></label>
-                  <label>Through year<input name="yearTo" type="number" min="1800" max="2199" placeholder="Any"></label>
-                </div>
-              </details>
-              <details class="rule-group" id="genre-group">
-                <summary>Genres <span id="genre-summary">Any</span></summary>
-                <div class="section-reset"><button type="button" class="quiet" data-reset-section="genres" aria-label="Reset genres">Reset</button></div>
-                <div class="field"><label for="genreMode">Genre filter</label><select id="genreMode"><option value="include">Include selected genres</option><option value="exclude">Exclude selected genres</option></select></div>
-                <div id="genres" class="genre-list"></div>
-              </details>
-              <details class="rule-group" id="rewatch-group">
-                <summary>Rewatch exceptions <span id="exceptions-summary">Off</span></summary>
-                <div class="section-reset"><button type="button" class="quiet" data-reset-section="exceptions" aria-label="Reset rewatch exceptions">Reset</button></div>
-                <div class="field">
-                  <label for="lowVotes">Allow recent rewatches with at most this many watched votes</label>
-                  <input id="lowVotes" name="lowVotes" type="number" min="0" max="100000" placeholder="Off">
-                  <p class="help" id="low-votes-status"></p>
-                </div>
-                <p class="help">Only showings inside this window count toward the rewatch gap.</p>
-                <div id="marbles-zone-slot" hidden></div>
-                <div class="field-pair">
-                  <label>From<input name="from" type="time"></label>
-                  <label>Until<input name="to" type="time"></label>
-                </div>
-              </details>
-            <details class="rule-group" id="poll-group">
-              <summary>Poll settings <span id="poll-settings-summary">2 rounds</span></summary>
-              <div class="section-reset"><button type="button" class="quiet" data-reset-section="polls" aria-label="Reset poll settings to defaults">Reset</button></div>
-              <div id="poll-settings"></div>
-              <div hidden>
-                <div class="field" id="runoff-spots-field">
-                  <label for="runoff-size" id="runoff-spots-label">Runoff spots</label>
-                  <input id="runoff-size" name="runoffSize" type="number" min="2" placeholder="Automatic" aria-describedby="runoff-help">
-                  <p id="runoff-help" class="help"></p>
-                </div>
-                <div class="field" id="tiebreak-settings">
-                  <label class="poll-check"><input id="auto-tiebreak" name="autoTiebreak" type="checkbox" checked> Open a tiebreaker automatically</label>
-                  <div class="field" id="tiebreak-margin-field">
-                    <label for="tiebreak-margin">Tiebreaker margin (%)</label>
-                    <input id="tiebreak-margin" name="tiebreakMargin" type="number" min="0" max="100" step="any" value="0" aria-describedby="tiebreak-margin-help">
-                  </div>
-                  <p id="tiebreak-margin-help" class="help"></p>
-                </div>
-              </div>
-              <div class="poll-shared-settings">
-                <div class="poll-settings-subgroup">
-                    <h3>Publishing</h3>
-                  <div class="field">
-                    <label for="poll-visibility">Who can see poll results</label>
-                    <select id="poll-visibility"><option value="public">Public</option><option value="conductor">Conductors</option><option value="admin">Admins</option></select>
-                  </div>
-                  <label class="poll-check"><input id="poll-broadcast" type="checkbox"> Post poll links in DGG chat</label>
-                  <label class="poll-check"><input id="poll-shuffle" type="checkbox"> Shuffle choices in all polls</label>
-                </div>
-                <div class="poll-settings-subgroup" id="poll-zone-slot">
-                    <h3>Time zone</h3>
-                  <div class="field" id="zone-setting">
-                    <label for="zone"><span id="zone-label">Time zone for poll titles and showing times</span></label>
-                    <select name="zone" id="zone" required>
-                      <option value="UTC">UTC</option>
-                      <option value="Europe/Berlin">Central European time</option>
-                      <option value="America/New_York">EST/EDT (Miami)</option>
-                      <option value="America/Los_Angeles">PST/PDT (Los Angeles)</option>
-                      <option value="Pacific/Auckland">NZST/NZDT (Auckland)</option>
-                    </select>
-                  </div>
-                </div>
-              </div>
-            </details>
-          <button id="restore-defaults" type="button" class="quiet settings-reset">Restore default settings</button>
-          <p id="reset-help" class="help" hidden></p>
-          </details>
           </fieldset>
           <dialog id="settings-review" class="settings-review" aria-labelledby="settings-review-title">
             <header class="settings-review-header">
@@ -443,10 +529,12 @@
             </header>
             <nav class="settings-review-nav" aria-label="Round settings sections">
                 <button type="button" data-settings-jump="settings-flow-title">Round flow</button>
+                <button type="button" data-settings-jump="review-format">Round format</button>
+                <button type="button" data-settings-jump="review-finale">Wheel and trailers</button>
                 <button type="button" data-settings-jump="review-requests">Requests</button>
                 <button type="button" data-settings-jump="review-eligibility">Eligibility</button>
+                <button type="button" data-settings-jump="review-publishing">Publishing</button>
                 <button type="button" data-settings-jump="review-polls">Polls and tiebreaker</button>
-                <button type="button" data-settings-jump="review-finale">Wheel finale</button>
             </nav>
             <div class="settings-review-body">
               <section class="settings-flow-section" aria-labelledby="settings-flow-title">
@@ -456,17 +544,117 @@
               </section>
               <fieldset id="settings-review-fields">
                 <legend class="sr-only">Edit round settings</legend>
-                <section id="review-requests" class="review-section"><h3>Requests</h3><div id="review-quick-slot"></div></section>
-                <section id="review-eligibility" class="review-section"><h3>Eligibility</h3><div id="review-eligibility-basics"></div><div id="review-eligibility-slot"></div></section>
-                <section id="review-polls" class="review-section"><h3>Polls and tiebreaker</h3><div id="review-polls-slot"></div></section>
-                <section id="review-finale" class="review-section"><h3>Wheel finale</h3><div id="review-wheel-slot"></div></section>
-                <div id="review-reset-slot"></div>
+                <section id="review-format" class="review-section"><div id="review-format-slot"></div></section>
+                <section id="review-finale" class="review-section">
+                  <h3>Wheel and trailers</h3><div id="review-wheel-slot"></div>
+                </section>
+                <section id="review-requests" class="review-section"><h3>Request handling</h3><div id="review-quick-slot"></div></section>
+                <section id="review-eligibility" class="review-section">
+                  <h3>Eligibility</h3>
+                  <div id="review-eligibility-basics"></div>
+                  <div id="review-eligibility-slot">
+                    <section class="rule-group" id="years-group">
+                      <h4 class="rule-group-heading">Release years <span id="year-summary">Any year</span></h4>
+                      <div class="section-reset"><button type="button" class="quiet" data-reset-section="years" aria-label="Reset release years">Reset</button></div>
+                      <div class="field"><label for="year-preset">Fill from a preset</label><select id="year-preset"><option value="">Choose a range</option></select></div>
+                      <div class="field-pair">
+                        <label>From year<input name="yearFrom" type="number" min="1800" max="2199" placeholder="Any"></label>
+                        <label>Through year<input name="yearTo" type="number" min="1800" max="2199" placeholder="Any"></label>
+                      </div>
+                    </section>
+                    <section class="rule-group" id="genre-group">
+                      <h4 class="rule-group-heading">Genres <span id="genre-summary">Any</span></h4>
+                      <div class="section-reset"><button type="button" class="quiet" data-reset-section="genres" aria-label="Reset genres">Reset</button></div>
+                      <div class="field"><label for="genreMode">Genre filter</label><select id="genreMode"><option value="include">Include selected genres</option><option value="exclude">Exclude selected genres</option></select></div>
+                      <div id="genres" class="genre-list"></div>
+                    </section>
+                    <section class="rule-group" id="rewatch-group">
+                      <h4 class="rule-group-heading">Rewatch exceptions <span id="exceptions-summary">Off</span></h4>
+                      <p class="help" id="rewatch-exceptions-off">Set a rewatch gap to use these exceptions.</p>
+                      <div id="marbles-zone-slot" hidden></div>
+                      <div id="rewatch-exception-fields" hidden>
+                        <div class="section-reset"><button type="button" class="quiet" data-reset-section="exceptions" aria-label="Reset rewatch exceptions">Reset</button></div>
+                        <div class="field">
+                          <label for="lowVotes">Allow recent rewatches with at most this many watched votes</label>
+                          <input id="lowVotes" name="lowVotes" type="number" min="0" max="100000" placeholder="Off">
+                          <p class="help">Recent showings at or below this vote count can pass the rewatch rule. Older showings already pass.</p>
+                        </div>
+                        <p class="help">Only showings inside this window count toward the rewatch gap.</p>
+                        <div class="field-pair">
+                          <label>From<input name="from" type="time"></label>
+                          <label>Until<input name="to" type="time"></label>
+                        </div>
+                      </div>
+                    </section>
+                  </div>
+                </section>
+                <section class="review-section" id="review-publishing">
+                  <h3>Publishing</h3>
+                  <div id="review-auto-publish-slot"></div>
+                  <div class="poll-shared-settings">
+                    <div class="poll-settings-subgroup">
+                        <h4>Visibility and chat</h4>
+                      <div class="field">
+                        <label for="poll-visibility">Who can see poll results</label>
+                        <select id="poll-visibility"><option value="public">Public</option><option value="conductor">Conductors</option><option value="admin">Admins</option></select>
+                      </div>
+                      <label class="poll-check"><input id="poll-broadcast" type="checkbox"> Post poll links in DGG chat</label>
+                      <label class="poll-check"><input id="poll-shuffle" type="checkbox"> Shuffle choices in all polls</label>
+                    </div>
+                    <div class="poll-settings-subgroup" id="poll-zone-slot">
+                        <h4>Time zone</h4>
+                      <div class="field" id="zone-setting">
+                        <label for="zone"><span id="zone-label">Time zone for poll titles and showing times</span></label>
+                        <select name="zone" id="zone" required>
+                          <option value="UTC">UTC</option>
+                          <option value="Europe/Berlin">Central European time</option>
+                          <option value="America/New_York">EST/EDT (Miami)</option>
+                          <option value="America/Los_Angeles">PST/PDT (Los Angeles)</option>
+                          <option value="Pacific/Auckland">NZST/NZDT (Auckland)</option>
+                        </select>
+                      </div>
+                    </div>
+                  </div>
+                </section>
+                <section id="review-polls" class="review-section">
+                  <h3>Polls and tiebreaker</h3>
+                  <div class="section-reset"><button type="button" class="quiet" data-reset-section="polls" aria-label="Reset poll settings to defaults">Reset</button></div>
+                  <div id="poll-settings"></div>
+                  <div hidden>
+                    <div class="field" id="runoff-spots-field">
+                      <label for="runoff-size" id="runoff-spots-label">Runoff spots</label>
+                      <input id="runoff-size" name="runoffSize" type="number" min="2" placeholder="Automatic" aria-describedby="runoff-help">
+                      <p id="runoff-help" class="help"></p>
+                    </div>
+                    <div class="field" id="tiebreak-settings">
+                      <fieldset id="standard-tiebreak-trigger" aria-describedby="tiebreak-margin-help">
+                        <legend>When to open a tiebreaker</legend>
+                        <div class="setup-segments">
+                          <label><input type="radio" name="tiebreakTrigger" value="exact" checked><span>Exact tie</span></label>
+                          <label id="tiebreak-within"><input type="radio" name="tiebreakTrigger" value="margin"><span>Within a margin</span></label>
+                          <label><input type="radio" name="tiebreakTrigger" value="manual"><span>Manual only</span></label>
+                        </div>
+                      </fieldset>
+                      <label class="poll-check" id="sfb7-tiebreak-trigger" hidden>
+                        <input type="checkbox" name="sfb7AutoTiebreak" checked> Open a vote if the SFB7 final ends in an exact tie
+                      </label>
+                      <div class="field" id="tiebreak-margin-field">
+                        <label for="tiebreak-margin">Margin (percentage points)</label>
+                        <input id="tiebreak-margin" name="tiebreakMargin" type="number" min="0" max="100" step="any" value="0" aria-describedby="tiebreak-margin-help">
+                      </div>
+                      <p id="tiebreak-margin-help" class="help"></p>
+                    </div>
+                  </div>
+                </section>
+                <button id="restore-defaults" type="button" class="quiet settings-reset">Restore default settings</button>
+                <p id="reset-help" class="help" hidden></p>
               </fieldset>
             </div>
             <footer class="settings-review-footer">
               <div>
                 <p id="settings-draft" class="help" role="status"></p>
                 <p id="settings-publish-warning" class="help" hidden></p>
+                <p id="settings-api-warning" class="help" role="status" hidden></p>
                 <p id="settings-apply-error" class="help" role="alert" hidden></p>
               </div>
               <div id="settings-draft-actions" class="settings-review-actions" hidden>
@@ -494,21 +682,29 @@
   </main>
   <dialog id="credentials" class="api-dialog" aria-labelledby="api-title" aria-describedby="api-intro">
     <header class="api-heading">
-      <div><h2 id="api-title">API connections</h2><p id="api-intro" class="help">Keys are saved on this computer and kept when you restart or update the app.</p></div>
+      <div><h2 id="api-title">API connections</h2><p id="api-intro" class="help">Keys you save here stay on this computer and are available after a restart.</p></div>
       <button id="close-api-settings" type="button" autofocus>Close</button>
     </header>
     <form id="keys" autocomplete="off">
-      <p id="api-warning" class="api-warning" hidden>Add a DinkDonk key to start a live round. You can try a demo without a key.</p>
+      <p id="api-round-status" class="api-round-status help" role="status" hidden></p>
       <p id="api-locked" class="help" hidden></p>
-      <div class="api-field">
+      <div class="api-field api-field-primary" id="dink-key-card">
         <div class="api-field-heading"><label for="dink-api-key">DinkDonk API key</label><span id="dink-key-status" class="api-key-status"></span></div>
-        <p id="dink-key-help" class="help">Sign in to <a href="https://dinkdonk.mov/" target="_blank" rel="noopener noreferrer">DinkDonk</a>, open your account’s API key settings, and paste your key here. It’s required for live polls and watch history.</p>
-        <input id="dink-api-key" name="dink" type="password" maxlength="4096" autocomplete="off" spellcheck="false" aria-describedby="dink-key-help dink-key-status" placeholder="Paste your DinkDonk key">
+        <p id="dink-key-help" class="help"><strong>Required for all live polls.</strong> It publishes polls, reads results, and checks watch history. Marbles needs it only when title eligibility uses watch history. Get it from your <a href="https://dinkdonk.mov/" target="_blank" rel="noopener noreferrer">DinkDonk account’s API settings</a>.</p>
+        <div class="api-key-entry"><input id="dink-api-key" name="dink" type="password" maxlength="4096" autocomplete="off" spellcheck="false" aria-describedby="dink-key-help dink-key-status" placeholder="Paste your DinkDonk key"><button type="button" data-test-key="dink" disabled>Test connection</button></div>
+        <p class="help" id="dink-connection-issue" hidden></p>
       </div>
       <div class="api-field">
         <div class="api-field-heading"><label for="tmdb-api-key">TMDB read token or v3 key</label><span id="tmdb-key-status" class="api-key-status"></span></div>
-        <p id="tmdb-key-help" class="help">Copy it from <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener noreferrer">TMDB account → API</a>. It enables TV requests and automatic US digital-release checks. Basic movie lookup works without it.</p>
-        <input id="tmdb-api-key" name="tmdb" type="password" maxlength="4096" autocomplete="off" spellcheck="false" aria-describedby="tmdb-key-help tmdb-key-status" placeholder="Paste a TMDB token or key">
+        <p id="tmdb-key-help" class="help"><strong>Required for TV requests.</strong> It also checks US digital releases, adds Blind Booking clues, and finds trailers listed on TMDB for SFB7 and runoff trailers. Get a token or key under <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener noreferrer">TMDB account → API</a>.</p>
+        <div class="api-key-entry"><input id="tmdb-api-key" name="tmdb" type="password" maxlength="4096" autocomplete="off" spellcheck="false" aria-describedby="tmdb-key-help tmdb-key-status" placeholder="Paste a TMDB token or key"><button type="button" data-test-key="tmdb" disabled>Test connection</button></div>
+        <p class="help" id="tmdb-connection-issue" hidden></p>
+      </div>
+      <div class="api-field">
+        <div class="api-field-heading"><label for="youtube-api-key">YouTube Data API key</label><span id="youtube-key-status" class="api-key-status"></span></div>
+        <p id="youtube-key-help" class="help"><strong>Optional for automatic trailer search.</strong> It searches YouTube for SFB7 and runoff trailers and checks runtimes and embed availability. You can play supported trailer links without this key. Enable <a href="https://console.cloud.google.com/apis/library/youtube.googleapis.com" target="_blank" rel="noopener noreferrer">YouTube Data API v3</a> in Google Cloud, then create a key under Credentials.</p>
+        <div class="api-key-entry"><input id="youtube-api-key" name="youtube" type="password" maxlength="4096" autocomplete="off" spellcheck="false" aria-describedby="youtube-key-help youtube-key-status" placeholder="Paste your YouTube key"><button type="button" data-test-key="youtube" disabled>Test connection</button></div>
+        <p class="help" id="youtube-connection-issue" hidden></p>
       </div>
       <p id="api-feedback" class="help" role="status" hidden></p>
       <footer class="api-footer"><span id="api-app-version" class="help"></span><button id="save-api-keys" class="primary" type="submit">Save API keys</button></footer>
