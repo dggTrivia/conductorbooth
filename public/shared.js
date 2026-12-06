@@ -1,4 +1,4 @@
-export const serverRevision = 47;
+export const serverRevision = 49;
 export const movieFrameRate = 24000 / 1001;
 export const movieFrameMs = 1000 / movieFrameRate;
 export const brandName = 'Conductor’s Booth';
@@ -581,8 +581,8 @@ export const phases = {idle:'Setup', collecting:'Taking requests', reviewing:'Su
   'publishing-runoff':'Publishing runoff', runoff:'Runoff', 'publishing-tiebreak':'Publishing tiebreaker',
   tiebreak:'Tiebreaker', 'publish-error':'Publication paused', complete:'Complete'};
 
-export async function request(path, data) {
-  const response = await fetch(path, data ? {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(data)} : {});
+export async function request(path, data, signal) {
+  const response = await fetch(path, data ? {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(data),signal} : {signal});
   const result = await response.json();
   if (!response.ok) throw new Error(result.error || 'The local server returned an error.');
   return result;

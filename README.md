@@ -44,7 +44,7 @@ Add **SFB7 Mode** under **OBS overlays → Dedicated stages** as a 1920 × 1080 
 1. Open **API connections** to see which keys are configured and which your round requires. A [DinkDonk key](https://dinkdonk.mov/) is required for live polls and watch-history checks. A [TMDB token or v3 key](https://www.themoviedb.org/settings/api) is required for TV requests and adds US digital-release checks, Blind Booking clues, and listed trailers. An optional [YouTube Data API key](https://console.cloud.google.com/apis/library/youtube.googleapis.com) searches for SFB7 and runoff trailers and checks their runtimes and embed availability.
 2. Set the format, approval mode, and basic request limits in **Round setup**. Use **Review all settings** for detailed eligibility, publishing, and vote settings. Setup changes save automatically. During a paused round, changes take effect when you choose **Apply rules and reopen**.
 3. Select **Start suggestions**. Viewers use `!rqmovie The Thing (1982)` for movies or `!rqshow Fargo (2014)` for TV. Both commands accept IMDb links. In manual mode, approve titles from **Needs review**.
-4. Select **Publish first poll** when ready, or let the approval threshold start it. **Close suggestions** stops chat intake while you finish reviewing. After voting, **Prepare new round** clears the queue and results and keeps your settings.
+4. Select **Publish first poll** when ready, or let the approval threshold start it. **Close suggestions** stops chat intake while you finish reviewing. **Reset round** is available after starting a round in any format, including from **Review all settings**. Confirm to clear the local round and choose a new format. Saved settings are kept, and any published DinkDonk poll stays on DinkDonk.
 
 Use **Try a demo** to rehearse without API keys or live chat posts.
 
@@ -57,13 +57,15 @@ If DinkDonk results become unavailable, check **API connections**, then use **Re
 1. Set **Round format** to **Marbles**. Race approved movie or TV titles using your request rules, or collect viewer names with !play. Close entries with **Prepare race**.
 2. Click **Copy entrants**. In Marbles on Stream, open **Race → gear beside Random → Simulation Settings**. Enable **Use Custom Names**, then open **Add Names**.
 3. Clear the previous lineup, click **Paste**, and select **Finish**. You can also download the CSV from the Booth and import it in that dialog. Choose a Simulation track and set the bot count to match the number of names.
-4. Click **Marbles game started** to clear the Booth overlay, then use OBS Game Capture for the race and results. When the race ends, select **Prepare new round** in the Booth.
+4. Click **Marbles game started** to clear the Booth overlay, then use OBS Game Capture for the race and results. After a title race, select **Reset round** to clear the current lineup.
+
+For a second **!play** race, click **Play one more game**. Signed-up racers stay on the roster, and new viewers can join. Copy the fresh lineup after preparing the next race. **Reset round** asks for confirmation before clearing the roster. Your settings stay saved, and you can choose any round format again.
 
 **Open Marbles via Steam** works across Steam libraries. On Windows, expand **Launch settings** to save a custom path to the game executable. The path is stored locally on each PC.
 
 ## OBS overlays
 
-Use **OBS sources for this round** on the host page to see which sources the selected format needs. Click **Copy URL**, then add a **Browser Source** in OBS and enter the listed size. Turn on **Control audio via OBS** for **Wheel finale**, **Runoff trailers**, and **SFB7 Mode** sources. If autoplay is blocked, right-click the source in OBS, select **Interact**, and click **Play trailer** or **Enable wheel sound**.
+Open **OBS overlays** in the top bar and click **Copy URL** next to your layout or dedicated source. Add a **Browser Source** in OBS and enter the listed size. The SFB7 and runoff trailer settings show a reminder when their dedicated source is needed. Turn on **Control audio via OBS** for **Wheel finale**, **Runoff trailers**, and **SFB7 Mode** sources. If autoplay is blocked, right-click the source in OBS, select **Interact**, and click **Play trailer** or **Enable wheel sound**.
 
 Open **Overlay showcase** in the host’s top bar to try each layout with sample requests, vote reveals, wheel spins, and Marbles signups. **Runoff trailers** previews the separate OBS source before and during voting, with a switch to the main ballot overlay. Trailer stages use sample cards. **Replay large transfers** shows the longest runoff animation. Wheel previews advance when the spin lands, and **Next elimination** spins the remaining choices. The showcase leaves your live round and saved settings alone.
 

@@ -98,8 +98,7 @@
           <button id="start" class="primary" type="submit" form="rules" hidden>Start suggestions</button>
           <button id="start-demo" type="submit" form="rules" hidden>Try a demo</button>
           <button id="resume" class="primary" type="submit" form="rules" hidden>Apply rules and reopen</button>
-          <button id="prepare-round" type="button" hidden>Prepare new round</button>
-          <button id="end-demo" type="button" hidden>End demo</button>
+          <button id="prepare-round" type="button" hidden>Reset round</button>
         </div>
         <div id="setup-publish-plan" class="setup-publish-plan" hidden>
           <strong id="setup-publish-action"></strong>
@@ -205,6 +204,7 @@
       </ol>
       <div class="marbles-handoff-footer">
         <button id="marbles-started" type="button">Marbles game started</button>
+        <button id="repeat-marbles" type="button" class="primary" aria-describedby="repeat-marbles-help" hidden>Play one more game</button>
         <button id="edit-racers" type="button">Edit lineup</button>
         <details id="marbles-launch-settings" hidden>
           <summary>Launch settings <span id="marbles-launch-mode">Steam</span></summary>
@@ -217,6 +217,7 @@
             </div>
           </form>
         </details>
+        <p id="repeat-marbles-help" class="help" hidden>Keeps these racers and reopens !play for new entries.</p>
       </div>
     </section>
     <section id="vote-focus" class="vote-focus" aria-labelledby="vote-focus-title" hidden></section>
@@ -332,7 +333,6 @@
           <div class="setup-round-mode-heading"><span id="setup-round-mode-label">Current setup</span><strong id="setup-round-mode-name"></strong></div>
           <p class="help" id="setup-round-mode-detail"></p>
         </div>
-        <section id="obs-checklist" class="obs-checklist" aria-label="OBS sources for this round"></section>
         <button id="review-all-settings" class="review-all-settings" type="button" aria-haspopup="dialog">Review all settings</button>
         <p id="setup-save-status" class="help" role="status" hidden></p>
         <div class="session-actions" id="session-actions" hidden>
@@ -372,10 +372,7 @@
           <p id="active-viewer-limit" class="help" role="status"></p>
         </form>
         <form id="rules" novalidate>
-          <fieldset id="controls">
-            <legend class="sr-only">Round rules</legend>
-            <div id="quick-settings">
-              <section class="round-mode-picker" aria-labelledby="round-mode-heading">
+          <section class="round-mode-picker" hidden aria-labelledby="round-mode-heading">
                 <h3 id="round-mode-heading">Round format</h3>
                 <input type="hidden" name="marblesMode">
                 <input type="hidden" name="ballotMode">
@@ -389,10 +386,13 @@
                   <button type="button" data-round-mode="play" aria-pressed="false"><strong>Marbles · !play</strong><small>Race chat signups</small></button>
                 </div>
                 <p class="help" id="round-format-lock" hidden></p>
-              </section>
+          </section>
+          <fieldset id="controls">
+            <legend class="sr-only">Round rules</legend>
+            <div id="quick-settings">
               <div id="format-options">
                 <div class="field" id="sfb7-settings" hidden>
-                  <p class="sfb7-overlay-note sfb7-source"><strong>Use SFB7 Mode in OBS.</strong> <a href="/sfb7?preview" target="_blank" rel="noopener">Preview layout</a>. This single 1920 × 1080 Browser Source covers requests through the winner reveal, with its own wheel and trailers. Enable wheel sound on the source if prompted.</p>
+                  <p class="sfb7-overlay-note sfb7-source"><strong>Use SFB7 Mode in OBS.</strong> Copy its URL from <strong>OBS overlays</strong> in the top bar. This one 1920 × 1080 source covers the full round, with wheel and trailer audio.</p>
                   <p class="help" data-trailer-api-note></p>
                   <button type="button" class="quiet trailer-api-link" data-open-trailer-api hidden>Open API connections</button>
                   <fieldset>
@@ -469,7 +469,7 @@
                   <div id="runoff-trailer-help">
                     <p class="help" id="runoff-trailer-off">Play trailers for the finalists before or during the second poll.</p>
                     <div class="trailer-source-note runoff-trailer-note" id="runoff-trailer-obs" hidden>
-                      <p class="help"><strong>Enable the <a href="/trailers?preview" target="_blank" rel="noopener">Runoff trailers</a> source in OBS.</strong> Add it as a separate 1920 × 1080 Browser Source with audio. Use your main overlay for voting and results.</p>
+                      <p class="help"><strong>Add the Runoff trailers source in OBS.</strong> Copy its URL from <strong>OBS overlays</strong> in the top bar. Use this separate 1920 × 1080 source for video and audio alongside your main overlay.</p>
                       <p class="help" id="runoff-trailer-timing-help" aria-live="polite"></p>
                       <p class="help" data-trailer-api-note></p>
                       <button type="button" class="quiet trailer-api-link" data-open-trailer-api hidden>Open API connections</button>
@@ -524,6 +524,7 @@
               <div><h2 id="settings-review-title">Round settings</h2><p id="settings-review-status" class="help"></p></div>
               <div class="settings-review-actions">
                 <button id="review-pause" type="button" hidden>Pause to edit</button>
+                <button id="review-reset-round" type="button" hidden>Reset round</button>
                 <button id="close-settings-review" type="button" autofocus>Close settings</button>
               </div>
             </header>
@@ -655,7 +656,7 @@
                 <p id="settings-draft" class="help" role="status"></p>
                 <p id="settings-publish-warning" class="help" hidden></p>
                 <p id="settings-api-warning" class="help" role="status" hidden></p>
-                <p id="settings-apply-error" class="help" role="alert" hidden></p>
+                <p id="settings-action-error" class="help" role="alert" hidden></p>
               </div>
               <div id="settings-draft-actions" class="settings-review-actions" hidden>
                 <button id="keep-settings-draft" type="button">Keep editing later</button>

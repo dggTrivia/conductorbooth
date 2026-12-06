@@ -1,3 +1,16 @@
+# Conductor’s Booth v0.2.1
+
+## Changes
+
+- **Marbles rematches.** Play one more game keeps the existing roster and reopens !play for new racers. The overlay briefly confirms when a viewer is already entered.
+- **Reset round in every format.** Clear the current round and choose a new format after confirming. The button only appears after a round starts, and your saved setup stays intact. Any poll already published stays on DinkDonk.
+- **Simpler OBS setup.** Overlay links live in the top bar, with short reminders in the SFB7 and runoff trailer settings.
+- **More reliable settings.** Fixed stale settings after a reset in another tab and made it easier to recover from errors and timeouts. Pressing Enter in a settings field no longer starts a round.
+
+## Windows update
+
+Download and extract **Conductors-Booth-Windows-x64.zip**, close the old instance, and run **Start Conductors Booth.bat** from the new folder. Node is included. Saved keys and settings stay in your local profile.
+
 # Conductor’s Booth v0.2.0
 
 ## Major updates

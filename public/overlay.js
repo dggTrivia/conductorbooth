@@ -712,7 +712,7 @@ function renderMarbles(data) {
   const signup = data.phase === 'collecting';
   $('#marbles-overlay-title').textContent = data.demo ? 'Demo · Marbles on Stream' : 'Marbles on Stream';
   $('#marbles-overlay-stage').textContent = ({
-    idle:'Signups opening soon', collecting:'Signups open', reviewing:'Signups closed',
+    idle:'Signups opening soon', collecting:data.marbles.repeat ? 'Signups reopened · Existing racers stay in' : 'Signups open', reviewing:'Signups closed',
     marbles:'Race lineup ready'
   })[data.phase];
   $('#marbles-overlay-command').hidden = !signup;
@@ -721,6 +721,12 @@ function renderMarbles(data) {
   $('#marbles-count-label').textContent = names ? 'Signed up' : 'In the lineup';
   $('#marbles-overlay-lineup').hidden = !names || data.phase === 'idle';
   $('#marbles-empty').hidden = count > 0 || !signup;
+  const confirmation = $('#marbles-already-in');
+  const alreadyIn = names && signup && data.marbles.alreadyIn;
+  const showConfirmation = alreadyIn && Date.now() - alreadyIn.at < 5500;
+  confirmation.hidden = !showConfirmation;
+  const copy = showConfirmation ? alreadyIn.name + ' is already in the race' : '';
+  if (confirmation.textContent !== copy) confirmation.textContent = copy;
   const recent = $('#marbles-recent');
   if (!names || data.phase === 'idle') {
     recent.replaceChildren();

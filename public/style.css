@@ -268,7 +268,7 @@ code { color: var(--amber); font-size: .9em; }
 #settings-draft-actions button { width: auto; white-space: nowrap; }
 #settings-publish-warning { margin-top: 3px; color: var(--amber); }
 #settings-publish-warning.publish-on-reopen { font-weight: 700; }
-#settings-apply-error { color: #ffb6a8; }
+#settings-action-error { color: #ffb6a8; }
 #settings-api-warning { margin-top: 4px; color: var(--amber); }
 .setting-error { display: block; margin: 4px 0; color: #ffb6a8; font-size: .79rem; line-height: 1.35; }
 .settings-review [aria-invalid="true"], .setup [aria-invalid="true"] { border-color: #ce7d70; }
@@ -2411,14 +2411,7 @@ details .help { margin-bottom: 8px; }
   transform: rotate(45deg);
 }
 .host-flow-compact > span[aria-current="step"] { color: var(--amber); font-weight: 700; }
-.obs-checklist { padding-block: 10px 12px; margin-block: 8px; border-block: 1px solid var(--line); }
-.obs-checklist h3 { color: var(--amber); margin: 0 0 8px; font-size: .9rem; }
-.obs-checklist-row { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 8px; margin-bottom: 8px; }
-.obs-checklist-row strong, .obs-checklist-row small { display: block; }
-.obs-checklist-row select { width: 100%; margin-block: 4px; }
-.obs-checklist-row small { color: var(--muted); font-size: .75rem; }
-.obs-checklist .help { overflow-wrap: anywhere; }
-.obs-checklist-row button, .auto-presets button { padding: 5px 8px; font-size: .79rem; }
+.auto-presets button { padding: 5px 8px; font-size: .79rem; }
 .auto-presets { display: flex; flex-wrap: wrap; gap: 4px; margin-block: 6px; }
 .auto-presets button[aria-pressed="true"] { color: var(--amber); border-color: var(--amber); }
 .api-key-entry { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 8px; }
@@ -2428,3 +2421,24 @@ details .help { margin-bottom: 8px; }
 .workflow-next { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
 .workflow-next .workflow-status { margin: 0; }
 .workflow-next button { flex-shrink: 0; padding-block: 5px; color: var(--amber); }
+
+#repeat-marbles-help { flex-basis: 100%; }
+.marbles-lineup-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 28px;
+  margin-bottom: 6px;
+}
+.marbles-lineup-heading #marbles-recent-heading { margin: 0; flex-shrink: 0; }
+#marbles-already-in {
+  min-width: 0;
+  padding: 3px 8px;
+  border: 1px solid #527b6b;
+  border-radius: 7px;
+  background: #233a32;
+  color: #b7ebd5;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}

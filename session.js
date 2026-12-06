@@ -517,7 +517,7 @@ export function createSession(api, saved, commit, now = Date.now, {backgroundPub
         }
       }
       update({phase:'collecting',demo,demoOptions:demo ? {...demoDefaults} : null,rules:clean,requests,polls:[],publication:null,error:null,
-        startedAt:now(),winner:null,winners:[],includeConductorsChoice:false,choiceIds:[],wheel:null,sfb7:null,race:null,nextRules:null});
+        startedAt:now(),winner:null,winners:[],includeConductorsChoice:false,choiceIds:[],wheel:null,sfb7:null,race:null,marblesRepeat:false,marblesAlreadyIn:null,nextRules:null});
       if (requests.length) await maybePublish();
     }),
     configureDemo: options => serial(async () => {
@@ -576,7 +576,15 @@ export function createSession(api, saved, commit, now = Date.now, {backgroundPub
       }
       const id = 'choice:' + name;
       const ids = state.choiceIds ?? [];
-      if (ids.some(entry => entry.toLowerCase() === id.toLowerCase())) return;
+      const existing = ids.find(entry => entry.toLowerCase() === id.toLowerCase());
+      if (existing) {
+        const last = state.marblesAlreadyIn;
+        const at = now();
+        if (fromChat && play && isMarbles(state.rules) && (last?.id !== existing || at - last.at >= 5000)) {
+          update({marblesAlreadyIn:{id:existing,at}});
+        }
+        return;
+      }
       if (!state.demo && !isMarbles(state.rules) && ids.length >= 50) {
         if (fromChat) return;
         throw new Error('This ballot already has 50 named choices.');
@@ -604,10 +612,12 @@ export function createSession(api, saved, commit, now = Date.now, {backgroundPub
       update({phase:'collecting',rules:clean,requests,startedAt:now(),error:null});
       await maybePublish();
     }),
-    prepareRound: () => serial(() => {
-      if (!['idle','complete','collecting','reviewing','paused','marbles','trailers'].includes(state.phase)) throw new Error('Finish voting or resolve publication before preparing a new round.');
-      update({phase:'idle',demo:false,demoOptions:null,requests:[],polls:[],winner:null,winners:[],publication:null,error:null,uncertain:false,startedAt:null,
-        includeConductorsChoice:false,choiceIds:[],wheel:null,sfb7:null,race:null,rules:state.nextRules ?? state.rules,nextRules:null});
+    prepareRound: (discardActive = false) => serial(() => {
+      if (!discardActive && !['idle','complete','collecting','reviewing','paused','marbles','trailers'].includes(state.phase)) throw new Error('Finish voting or resolve publication before preparing a new round.');
+      resultsFailures = 0;
+      update({phase:'idle',demo:false,demoOptions:null,requests:[],polls:[],winner:null,winners:[],publication:null,error:null,
+        uncertain:false,resultsError:false,checkingBallot:false,startedAt:null,
+        includeConductorsChoice:false,choiceIds:[],wheel:null,sfb7:null,race:null,marblesRepeat:false,marblesAlreadyIn:null,rules:state.nextRules ?? state.rules,nextRules:null});
     }),
     restoreDefaults: () => serial(async () => {
       if (!['idle','complete','paused'].includes(state.phase)) throw new Error('Pause suggestions before restoring defaults.');
@@ -618,7 +628,7 @@ export function createSession(api, saved, commit, now = Date.now, {backgroundPub
     }),
     stop: () => serial(() => {
       if (!state.demo) throw new Error('Only a demo can be ended with this action.');
-      update(state.demo ? {phase:'idle',demo:false,demoOptions:null,requests:[],polls:[],winner:null,winners:[],error:null,choiceIds:[],wheel:null,sfb7:null,race:null} : {phase:'idle'});
+      update(state.demo ? {phase:'idle',demo:false,demoOptions:null,requests:[],polls:[],winner:null,winners:[],error:null,choiceIds:[],wheel:null,sfb7:null,race:null,marblesRepeat:false,marblesAlreadyIn:null} : {phase:'idle'});
     }),
     addDemo: (count = 1) => serial(async () => {
       if (!state.demo || state.phase !== 'collecting') throw new Error('Start a demo round first.');
@@ -765,11 +775,17 @@ export function createSession(api, saved, commit, now = Date.now, {backgroundPub
         used.add(name.toLowerCase());
         return {...entry,raceName:name};
       });
-      update({phase:'marbles',race:{entries:roster}});
+      update({phase:'marbles',race:{entries:roster},marblesAlreadyIn:null});
     }),
     markMarblesStarted: () => serial(() => {
       if (state.phase !== 'marbles' || !state.race) throw new Error('Prepare a Marbles lineup first.');
       if (!state.race.started) update({race:{...state.race,started:true}});
+    }),
+    repeatMarbles: () => serial(() => {
+      if (state.phase !== 'marbles' || !state.race || !isMarbles(state.rules) || !usesNames(state.rules)) {
+        throw new Error('Prepare a Marbles !play lineup before opening another game.');
+      }
+      update({phase:'collecting',race:null,startedAt:now(),marblesRepeat:true,marblesAlreadyIn:null,error:null});
     }),
     reopenMarbles: () => serial(() => {
       if (state.phase !== 'marbles') throw new Error('Prepare a race first.');

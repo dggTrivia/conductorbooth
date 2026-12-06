@@ -136,8 +136,12 @@ test('main setup shows trailer timing and OBS guidance only for supported runoff
     await expect(page.locator('#setup-api-limitations')).toBeHidden();
     await panel.getByText('Before voting',{exact:true}).click();
     await expect(page.locator('#setup-api-limitations')).toContainText('Automatic trailer lookup needs a TMDB or YouTube key');
-    await expect(panel.getByRole('link',{name:'Runoff trailers'})).toHaveAttribute('href','/trailers?preview');
-    await expect(page.getByRole('button',{name:'Copy Runoff trailers URL'})).toBeVisible();
+    await expect(panel.locator('#runoff-trailer-obs')).toContainText('Add the Runoff trailers source in OBS');
+    await expect(page.getByRole('region',{name:'OBS sources for this round'})).toHaveCount(0);
+    const obsMenu = page.locator('.overlay-menu');
+    await obsMenu.locator(':scope > summary').click();
+    await expect(obsMenu.getByRole('button',{name:'Copy runoff trailer overlay URL'})).toBeVisible();
+    await obsMenu.locator(':scope > summary').click();
     await flow.locator('summary').click();
     await expect(flow).toContainText('Trailers before voting');
     await expect(flow.locator('.flow-art-trailers')).toBeVisible();
@@ -179,6 +183,7 @@ test('main setup shows trailer timing and OBS guidance only for supported runoff
       if (mode === 'play') await expect(page.locator('#setup-api-readiness')).toBeHidden();
     }
     await expect(flow).toContainText('Play on the SFB7 Mode OBS source');
+    await expect(page.locator('#sfb7-settings .sfb7-overlay-note')).toContainText('Use SFB7 Mode in OBS');
     await expect.poll(async () => (await state()).rules.marblesMode).toBe('sfb7');
     await page.getByRole('button',{name:'Review all settings'}).click();
     const vote = page.getByLabel('SFB7 voting type',{exact:true});
@@ -194,6 +199,173 @@ test('main setup shows trailer timing and OBS guidance only for supported runoff
     await expect(page.getByLabel('Margin (percentage points)')).toHaveValue('2');
   } finally {
     await request.post('/api/action',{headers:{Origin:baseURL},data:{action:'save-setup',phase:'idle',rules:original.rules}});
+  }
+});
+
+test('Reset round can leave voting and paused settings',async ({page,request,baseURL}) => {
+  const state = async () => (await (await request.get('/api/state')).json());
+  const {rules} = await state();
+  const action = async (fields) => {
+    const response = await request.post('/api/action',{headers:{Origin:baseURL},data:fields});
+    expect(response.ok(),await response.text()).toBeTruthy();
+  };
+  const confirm = page.getByRole('dialog',{name:'Reset this round?'});
+  try {
+    await page.goto('/');
+    await expect(page.locator('#phase')).toHaveText('Setup');
+    await expect(page.locator('#prepare-round')).toBeHidden();
+    await page.getByRole('button',{name:'Review all settings'}).click();
+    await expect(page.locator('#review-reset-round')).toBeHidden();
+    await page.locator('#close-settings-review').click();
+    await action({action:'start-demo',rules:{...rules,mode:'auto',autoAt:null}});
+    await action({action:'add-demo-five'});
+    await action({action:'publish'});
+    await page.goto('/');
+    await expect(page.locator('#phase')).toContainText('First vote');
+    await page.locator('#prepare-round').click();
+    await confirm.getByRole('button',{name:'Reset and return to setup'}).click();
+    await expect(page.locator('[data-round-mode="blind"]')).toBeEnabled();
+    expect(await state()).toMatchObject({phase:'idle',demo:false,polls:[],requests:[]});
+    await page.locator('[data-round-mode="blind"]').click();
+    await page.getByRole('button',{name:'Try a demo'}).click();
+    await page.getByRole('button',{name:'Pause and edit rules'}).click();
+    await page.locator('#review-reset-round').click();
+    await confirm.getByRole('button',{name:'Reset and return to setup'}).click();
+    await expect(page.locator('#settings-review')).toBeHidden();
+    await expect(page.locator('[data-round-mode="play"]')).toBeEnabled();
+    await expect(page.locator('#prepare-round')).toBeHidden();
+    expect(await state()).toMatchObject({phase:'idle',rules:{blindBooking:true}});
+  } finally {
+    await action({action:'prepare-round',discardActive:true});
+    await action({action:'save-setup',phase:'idle',rules});
+  }
+});
+
+test('all formats reset to an editable setup without losing the format picker',async ({page,request,baseURL}) => {
+  const state = async () => (await (await request.get('/api/state')).json());
+  const {rules} = await state();
+  const action = async data => {
+    const response = await request.post('/api/action',{headers:{Origin:baseURL},data});
+    expect(response.ok(),await response.text()).toBeTruthy();
+  };
+  const cards = page.locator('.round-mode-picker');
+  const formats = ['standard','blind','people','sfb7','titles','play'];
+  const review = page.locator('#settings-review');
+  const confirm = page.getByRole('dialog',{name:'Reset this round?'});
+  try {
+    await page.goto('/');
+    const runtime = page.locator('[name="runtime"]');
+    await runtime.press('Enter');
+    await expect(page.locator('#phase')).toHaveText('Setup');
+    for (const [index,format] of formats.entries()) {
+      const card = cards.locator('[data-round-mode="' + format + '"]');
+      await card.click();
+      await page.getByRole('button',{name:'Try a demo'}).click();
+      await expect(page.locator('#prepare-round')).toBeVisible();
+      if (index % 2) {
+        await page.getByRole('button',{name:'Pause and edit rules'}).click();
+        await review.locator('#review-reset-round').click();
+      } else await page.locator('#prepare-round').click();
+      await confirm.getByRole('button',{name:'Reset and return to setup'}).click();
+      await expect(review).toBeHidden();
+      await expect(cards.locator('[data-round-mode]')).toHaveCount(6);
+      for (const item of await cards.locator('[data-round-mode]').all()) await expect(item).toBeEnabled();
+      await expect(card).toHaveAttribute('aria-pressed','true');
+    }
+  } finally {
+    await action({action:'prepare-round',discardActive:true});
+    await action({action:'save-setup',phase:'idle',rules});
+  }
+});
+
+test('settings restore after an external reset or a failed reset in the dialog',async ({page,request,baseURL}) => {
+  const state = async () => (await (await request.get('/api/state')).json());
+  const {rules} = await state();
+  const action = async data => {
+    const response = await request.post('/api/action',{headers:{Origin:baseURL},data});
+    expect(response.ok(),await response.text()).toBeTruthy();
+  };
+  const review = page.locator('#settings-review');
+  try {
+    await page.goto('/');
+    await page.getByRole('button',{name:'Review all settings'}).click();
+    await page.keyboard.press('Escape');
+    await page.getByRole('button',{name:'Review all settings'}).click();
+    await expect(review.locator('[data-round-mode]')).toHaveCount(6);
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#controls').locator('[name="wheelAfter"]').first()).toBeAttached();
+
+    await action({action:'start-demo',rules:{...rules,marblesMode:'play'}});
+    await expect(page.locator('#phase')).toContainText('Signups open');
+    await action({action:'prepare-round',discardActive:true});
+    await expect(page.locator('[data-round-mode="play"]')).toHaveAttribute('aria-pressed','true');
+
+    await page.getByRole('button',{name:'Try a demo'}).click();
+    await page.getByRole('button',{name:'Pause and edit rules'}).click();
+    await page.route('**/api/action',async route => {
+      if (route.request().postDataJSON()?.action !== 'prepare-round') return route.continue();
+      await route.fulfill({status:500,json:{error:'Reset could not be saved. Try again.'}});
+    });
+    const reset = async () => {
+      await review.locator('#review-reset-round').click();
+      await page.getByRole('dialog',{name:'Reset this round?'}).getByRole('button',{name:'Reset and return to setup'}).click();
+    };
+    await reset();
+    await expect(review.getByRole('alert')).toHaveText('Reset could not be saved. Try again.');
+    await page.unroute('**/api/action');
+    await reset();
+    await expect(review).toBeHidden();
+    await expect(page.locator('[data-round-mode="standard"]')).toBeEnabled();
+  } finally {
+    await action({action:'prepare-round',discardActive:true});
+    await action({action:'save-setup',phase:'idle',rules});
+  }
+});
+
+test('Marbles keeps the roster for another game and resets it from the host page',async ({page,context,request,baseURL}) => {
+  const action = async data => {
+    const response = await request.post('/api/action',{headers:{Origin:baseURL},data});
+    expect(response.ok(),await response.text()).toBeTruthy();
+    return response.json();
+  };
+  const current = async () => (await (await request.get('/api/state')).json());
+  const {rules} = await current();
+  try {
+    await page.goto('/');
+    await page.locator('[data-round-mode="play"]').click();
+    await page.getByRole('button',{name:'Try a demo'}).click();
+    await action({action:'demo-chat',username:'FirstRacer',command:'!play'});
+    await page.locator('#publish').click();
+    await page.getByRole('button',{name:'Marbles game started'}).click();
+    const overlay = await context.newPage();
+    await overlay.goto('/overlay?style=ribbon');
+    await expect(overlay.locator('#marbles-overlay')).toBeHidden();
+    await page.getByRole('button',{name:'Play one more game'}).click();
+    await expect(overlay.locator('#marbles-overlay-stage')).toContainText('Existing racers stay in');
+    await expect(overlay.locator('#marbles-overlay-count')).toHaveText('1');
+    await action({action:'demo-chat',username:'firstracer',command:'!play'});
+    await expect(overlay.locator('#marbles-already-in')).toHaveText('FirstRacer is already in the race');
+    await expect(overlay.locator('#marbles-overlay-count')).toHaveText('1');
+    await action({action:'demo-chat',username:'NewRacer',command:'!play'});
+    await expect(overlay.locator('#marbles-overlay-count')).toHaveText('2');
+    await page.locator('#publish').click();
+    expect((await current()).race.entries.map(entry => entry.raceName)).toEqual(['FirstRacer','NewRacer']);
+    const backToSetup = page.getByRole('button',{name:'Reset round',exact:true});
+    const confirmation = page.getByRole('dialog',{name:'Reset this round?'});
+    await backToSetup.click();
+    await expect(confirmation).toContainText('This clears the current roster');
+    await confirmation.getByRole('button',{name:'Cancel',exact:true}).click();
+    expect((await current()).race.entries).toHaveLength(2);
+    await backToSetup.click();
+    await confirmation.getByRole('button',{name:'Reset and return to setup',exact:true}).click();
+    await expect(page.locator('[data-round-mode="play"]')).toBeEnabled();
+    expect((await current()).choices).toHaveLength(0);
+    await page.locator('[data-round-mode="standard"]').click();
+    await expect(page.locator('[data-round-mode="standard"]')).toHaveAttribute('aria-pressed','true');
+    await expect.poll(async () => (await current()).rules.marblesMode).toBe('off');
+  } finally {
+    await action({action:'prepare-round'});
+    await action({action:'save-setup',phase:'idle',rules});
   }
 });
 

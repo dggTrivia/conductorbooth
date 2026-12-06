@@ -171,7 +171,11 @@ function view(overlay = false) {
   const sfb7 = savedSfb7 && overlay ? {...savedSfb7,trailerReview:undefined} : savedSfb7 ?? null;
   const trailerVolume = preferences.trailerVolume ?? 100;
   const names = (session.state.choiceIds ?? []).slice(-20).map(id => id.slice(7));
-  const marbles = isMarbles(rules) ? {count:choices.length,recent:names,racers:race?.entries.length ?? null,started:race?.started === true} : null;
+  const alreadyIn = session.state.marblesAlreadyIn;
+  const marbles = isMarbles(rules) ? {count:choices.length,recent:names,racers:race?.entries.length ?? null,
+    started:race?.started === true,repeat:!!session.state.marblesRepeat,
+    alreadyIn:alreadyIn && session.state.choiceIds?.includes(alreadyIn.id)
+      ? {name:alreadyIn.id.slice(7),at:alreadyIn.at} : null} : null;
   const roundRules = {...rules,pollShared:sharedPollSettings(rules),pollSettings:rules.pollSettings ?? pollDefaults};
   if (overlay) {
     if (!marbles && (rules.blindBooking || polls[0]?.blindOptions)) {
@@ -187,7 +191,7 @@ function view(overlay = false) {
   }
   const ready = credentials();
   return {serverRevision,appVersion:manifest.version,phase,demo,demoControls:demo ? session.state.demoOptions ?? demoDefaults : null,
-    tvRequestCommand:true,choices,wheel,race,sfb7,trailerVolume,includeConductorsChoice:!!session.state.includeConductorsChoice,
+    tvRequestCommand:true,choices,wheel,race,marblesRepeat:!!session.state.marblesRepeat,sfb7,trailerVolume,includeConductorsChoice:!!session.state.includeConductorsChoice,
     demoRemaining:demo ? availableDemoEntries(session.state).length : 0,
     requests, polls, winner,winners, rules:roundRules, nextRules:session.state.nextRules ?? null, genres, error, uncertain, chat,
     checkingBallot:!!session.state.checkingBallot,resultsError:!!session.state.resultsError,
@@ -311,12 +315,13 @@ const server = createServer(async (request, response) => {
       case 'trailer-review-link': await session.addTrailerReviewVideo(input.movie,input.video); break;
       case 'spin-wheel': await session.spinWheel(); break;
       case 'resume': await session.resume(input.rules); break;
-      case 'prepare-round': await session.prepareRound(); break;
+      case 'prepare-round': await session.prepareRound(input.discardActive === true); break;
       case 'save-setup': await session.saveSetup(input.phase,input.rules,input.baseline); break;
       case 'restore-defaults': await session.restoreDefaults(); break;
       case 'decide': await session.decide(input.id,input.decision); break;
       case 'prepare-marbles': await session.prepareMarbles(); break;
       case 'marbles-started': await session.markMarblesStarted(); break;
+      case 'repeat-marbles': await session.repeatMarbles(); break;
       case 'reopen-marbles': await session.reopenMarbles(); break;
       case 'save-marbles-launcher': {
         const marblesExe = input.path === '' ? '' : await validateMarblesExe(input.path);

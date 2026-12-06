@@ -394,6 +394,7 @@ function renderSetup(state) {
   const paused = state.phase === 'paused';
   const filling = !setupFilled;
   editorPhase = state.phase;
+  $('.round-mode-picker').hidden = !editable && !settingsReview.open;
   $('#quick-settings').hidden = !editable && !settingsReview.open;
   $('#review-all-settings').disabled = !serverOnline;
   $('#review-pause').hidden = !canReview;
@@ -477,11 +478,8 @@ function renderSetup(state) {
   if (viewerLimitForm.hidden) displayedViewerLimit = undefined;
   $('#active-viewer-limit').textContent = state.rules.perPerson == null
     ? 'Active limit: Unlimited' : `Active: ${state.rules.perPerson} approved · ${state.rules.perPerson + 2} total with pending`;
-  const canReset = ['idle','complete','collecting','reviewing','paused','marbles','trailers'].includes(state.phase) &&
-    (state.phase !== 'idle' || state.requests.length || state.polls.length);
-  const demoComplete = state.demo && state.phase === 'complete';
-  $('#prepare-round').hidden = !canReset || demoComplete || state.serverRevision !== serverRevision;
-  $('#prepare-round').disabled = unavailable;
+  $('#prepare-round').hidden = $('#review-reset-round').hidden = state.phase === 'idle' || state.serverRevision !== serverRevision;
+  $('#prepare-round').disabled = $('#review-reset-round').disabled = unavailable;
   $('#prepare-round').classList.toggle('primary',state.phase === 'complete');
   $('#restore-defaults').disabled = unavailable || !editable;
   $('#restore-defaults').hidden = !editable;
@@ -521,10 +519,6 @@ function renderSetup(state) {
     button.textContent = '+' + (size || count);
     button.setAttribute('aria-label','Add ' + size + ' from the demo bank');
   }
-  $('#end-demo').hidden = !state.demo;
-  $('#end-demo').disabled = unavailable;
-  $('#end-demo').textContent = demoComplete ? 'Return to setup' : 'End demo';
-  $('#end-demo').classList.toggle('primary',demoComplete);
   const namedCount = state.choices?.length ?? 0;
   const approved = peopleOnly ? 0 : state.requests.filter(row => row.status === 'approved').length;
   const ballotCount = approved + namedCount + Number(!!state.includeConductorsChoice);
@@ -732,7 +726,7 @@ function saveSetup() {
     return;
   }
   feedback('Saving setup…');
-  setupSaving = request('/api/action',{action:'save-setup',phase,rules:config,baseline:savedDraft}).then(updated => {
+  setupSaving = request('/api/action',{action:'save-setup',phase,rules:config,baseline:savedDraft},AbortSignal.timeout(10000)).then(updated => {
     savedDraft = config;
     if (JSON.stringify(currentRules()) === draft && snapshot.phase === updated.phase) {
       setupFilled = false;
@@ -740,7 +734,9 @@ function saveSetup() {
     }
     feedback('Setup saved on this computer.');
   }).catch(error => {
-    feedback('Setup could not be saved. ' + error.message);
+    feedback(error.name === 'TimeoutError'
+      ? 'Setup save timed out. Change a setting to retry, or refresh to check what was saved.'
+      : 'Setup could not be saved. ' + error.message);
   }).finally(() => {
     setupSaving = null;
     if (JSON.stringify(currentRules()) !== draft) scheduleSetupSave();
@@ -868,6 +864,7 @@ function renderSettingsFlow(config) {
 
 $('#review-all-settings').addEventListener('click',() => {
   if (!snapshot || settingsReview.open) return;
+  restoreSettingsLayout();
   const slots = [
     ['#quick-settings','#review-quick-slot'],['.round-mode-picker','#review-format-slot'],
     ['#format-options','#review-format-slot'],['#round-finish-options','#review-wheel-slot'],
@@ -881,39 +878,45 @@ $('#review-all-settings').addEventListener('click',() => {
     $(slot).append(node);
     return [node,marker];
   });
-  $('#settings-apply-error').hidden = true;
+  updateSettingsError();
   settingsReview.showModal();
   $('.settings-review-body').scrollTop = 0;
   renderSetup(snapshot);
 });
-$('#close-settings-review').addEventListener('click',() => settingsReview.close());
-$('#keep-settings-draft').addEventListener('click',() => settingsReview.close());
+function restoreSettingsLayout() {
+  if (!reviewPlacements.length) return;
+  for (const [node,marker] of reviewPlacements) marker.replaceWith(node);
+  reviewPlacements = [];
+  if (snapshot) renderSetup(snapshot);
+}
+
+function closeSettingsReview() {
+  settingsReview.close();
+  restoreSettingsLayout();
+}
+$('#close-settings-review').addEventListener('click',closeSettingsReview);
+$('#keep-settings-draft').addEventListener('click',closeSettingsReview);
+settingsReview.addEventListener('cancel',event => {
+  event.preventDefault();
+  closeSettingsReview();
+});
 $('#review-pause').addEventListener('click',() => act({action:'pause'}));
 $('#apply-settings-review').addEventListener('click',async () => {
   if (snapshot?.phase !== 'paused' || !validateSettings(true)) return;
-  $('#settings-apply-error').hidden = true;
-  await act({action:'resume',rules:currentRules()});
-  if (snapshot.phase !== 'paused') settingsReview.close();
-  else {
-    const error = $('#settings-apply-error');
-    error.textContent = message;
-    error.hidden = !message;
-  }
+  if (await act({action:'resume',rules:currentRules()})) closeSettingsReview();
 });
 settingsReview.addEventListener('click',event => {
   const target = event.target.closest('[data-settings-jump]');
   if (target) document.getElementById(target.dataset.settingsJump).scrollIntoView({block:'start'});
 });
 settingsReview.addEventListener('close',() => {
-  for (const [node,marker] of reviewPlacements) marker.replaceWith(node);
-  reviewPlacements = [];
-  if (snapshot) renderSetup(snapshot);
+  if (!settingsReview.open) restoreSettingsLayout();
 });
 
 rules.addEventListener('click',event => {
   const mode = event.target.closest('[data-round-mode]');
   if (mode) {
-    if (mode.matches(':disabled,[aria-pressed="true"]')) return;
+    if (mode.disabled || mode.getAttribute('aria-pressed') === 'true') return;
     const choice = mode.dataset.roundMode;
     const wasPeopleChoice = rules.elements.marblesMode.value === 'off' && rules.elements.ballotMode.value === 'people';
     const firstVoteType = $('#poll-settings [data-poll="0"] [data-field="type"]');
@@ -1013,76 +1016,6 @@ function announcementText(config) {
   return [...parts,...counts,'Genre list on overlay'].join(' | ') + ' dinkDonk';
 }
 
-const obsChecklist = $('#obs-checklist');
-function renderObsChecklist(config) {
-  const audio = '1920 × 1080 · Video and audio';
-  const overlayChoices = [...overlayMenu.querySelectorAll('[data-copy]')].slice(0,7);
-  const sources = isSfb7(config) ? [['SFB7 Mode','/sfb7',audio]] : [['Main overlay','','']];
-  if (!isSfb7(config) && !isMarbles(config)) {
-    if (config.wheelAfter !== 'off') sources.push(['Wheel finale','/overlay?style=wheel',audio]);
-    if (allowsRunoffTrailers(config) && ['before','during'].includes(config.runoffTrailers)) {
-      sources.push(['Runoff trailers','/trailers',audio]);
-    }
-  }
-  const key = JSON.stringify(sources);
-  if (obsChecklist.dataset.key === key) return;
-  const existing = obsChecklist.querySelector('select')?.value;
-  obsChecklist.dataset.key = key;
-  obsChecklist.replaceChildren(element('h3',null,'OBS sources for this round'));
-  const status = element('p','help obs-copy-status');
-  status.setAttribute('role','status');
-  status.hidden = true;
-  for (const [label,path,details] of sources) {
-    const row = element('div','obs-checklist-row');
-    const info = element('div');
-    info.append(element('strong',null,label));
-    let select;
-    if (!path) {
-      select = element('select');
-      select.setAttribute('aria-label','Main OBS overlay layout');
-      for (const choice of overlayChoices) {
-        const option = element('option',null,choice.previousElementSibling.childNodes[0].textContent.trim());
-        option.value = choice.dataset.copy;
-        select.append(option);
-      }
-      select.value = existing || '/overlay';
-      info.append(select);
-    }
-    const description = element('small',null,details);
-    const updateSize = () => {
-      const choice = overlayChoices.find(option => option.dataset.copy === select.value);
-      description.textContent = choice?.previousElementSibling.querySelector('small').textContent ?? '';
-    };
-    if (select) {
-      updateSize();
-      select.addEventListener('change',updateSize);
-    }
-    info.append(description);
-    const copy = element('button',null,'Copy URL');
-    copy.type = 'button';
-    copy.setAttribute('aria-label','Copy ' + label + ' URL');
-    copy.addEventListener('click',async () => {
-      const url = overlayUrl(path || select.value);
-      status.hidden = false;
-      try {
-        await navigator.clipboard.writeText(url);
-        status.textContent = label + ' URL copied.';
-      } catch {
-        status.textContent = url;
-      }
-    });
-    row.append(info,copy);
-    obsChecklist.append(row);
-  }
-  const notes = [];
-  if (!isSfb7(config) && (isMarbles(config) || config.blindBooking || usesNames(config))) {
-    notes.push('Your main overlay adapts to this format.');
-  }
-  if (isSfb7(config) || sources.length > 1) notes.push('In OBS, enable Control audio via OBS on each source that plays sound.');
-  if (notes.length) obsChecklist.append(element('p','help',notes.join(' ')));
-  obsChecklist.append(status);
-}
-
 function updateSummary() {
   const config = currentRules();
   for (const button of rules.querySelectorAll('[data-auto-at]')) {
@@ -1094,7 +1027,6 @@ function updateSummary() {
   const marbleSignups = marbles && names;
   const nextRound = ['idle','complete'].includes(snapshot?.phase);
   const roundRules = nextRound ? config : snapshot?.rules;
-  if (roundRules) renderObsChecklist(snapshot.phase === 'paused' ? config : roundRules);
   const requiredKeys = roundRules ? updateApiConnections(snapshot,snapshot.phase === 'paused' ? config : roundRules) : null;
   const modeCard = $('#setup-round-mode');
   modeCard.hidden = !roundRules;
@@ -1103,7 +1035,6 @@ function updateSummary() {
     const roundSfb7 = isSfb7(roundRules);
     const roundNames = usesNames(roundRules) && !roundSfb7;
     const wheelActive = !roundMarbles && !roundSfb7 && ['first','second'].includes(roundRules.wheelAfter);
-    const trailersActive = allowsRunoffTrailers(roundRules) && ['before','during'].includes(roundRules.runoffTrailers);
     modeCard.dataset.format = roundSfb7 ? 'sfb7' : roundMarbles ? 'marbles' : 'poll';
     $('#setup-round-mode-label').textContent = nextRound ? 'Next round' : 'Active round';
     $('#setup-round-mode-name').textContent = roundSfb7 ? 'SFB7' :
@@ -1112,9 +1043,7 @@ function updateSummary() {
     const commands = requestCommands(roundRules,snapshot?.tvRequestCommand).map(({name}) => name).join(' / ');
     $('#setup-round-mode-detail').textContent = [
       commands,
-      roundSfb7 ? 'SFB7 OBS source' : 'Main OBS layout',
-      wheelActive && 'Wheel finale',
-      trailersActive && 'Separate OBS source for runoff trailers'
+      wheelActive && 'Wheel finale'
     ].filter(Boolean).join(' · ');
   }
   const zoneSlot = $(marbles ? '#marbles-zone-slot' : '#poll-zone-slot');
@@ -1128,14 +1057,14 @@ function updateSummary() {
   for (const card of rules.querySelectorAll('[data-round-mode]')) {
     const option = card.dataset.roundMode;
     card.setAttribute('aria-pressed',String(option === activeMode));
-    card.disabled = !snapshot || formatNeedsRestart ||
+    card.disabled = !snapshot || formatNeedsRestart || !serverOnline || busy ||
       (!nextRound && !(canSwitchNamedBallot && ['standard','people'].includes(option)));
   }
   const formatLock = $('#round-format-lock');
   formatLock.hidden = !snapshot || (!formatNeedsRestart && nextRound);
   formatLock.textContent = formatNeedsRestart ? 'Restart Conductor’s Booth to change the round format.' :
-    canSwitchNamedBallot ? 'Start a new round to switch to Blind Booking, SFB7, or Marbles.' :
-    'The round format is locked until the round ends or you prepare a new round.';
+    canSwitchNamedBallot ? 'Use Reset round to switch to Blind Booking, SFB7, or Marbles.' :
+    'Use Reset round to choose a different format, or finish the current round.';
   for (const selector of ['#approval-setting','#media-setting','#limit-settings','#viewer-limit-help','#quick-eligibility-rules',
     '#past-showings-setting','#review-requests','#review-eligibility']) $(selector).hidden = names;
   for (const selector of ['#review-polls','#review-publishing']) $(selector).hidden = marbles;
@@ -1563,7 +1492,8 @@ function workflowStatus(state) {
     'restore-defaults':'Restoring default settings…',keys:'Saving API connections…'})[currentAction] ?? 'Updating the round…';
   if (isMarbles(state.rules)) {
     if (state.phase === 'collecting') return usesNames(state.rules)
-      ? (state.demo ? 'Add demo racers or simulate !play. Prepare the race when the lineup is ready.' :
+      ? (state.marblesRepeat ? 'Existing racers are still in. New racers can join with !play. Copy or download the refreshed lineup after preparing the race.' :
+        state.demo ? 'Add demo racers or simulate !play. Prepare the race when the lineup is ready.' :
         'Signups are open in DGG chat. Prepare the race when the lineup is ready.')
       : 'Requests are open. Approved titles join the lineup until you prepare the race.';
     if (state.phase === 'reviewing') return 'Entries are closed. Review the lineup and prepare the race when ready.';
@@ -1627,8 +1557,13 @@ function renderMarblesHandoff(state) {
   $('#marbles-handoff-title').textContent = started ? 'Marbles game started' : 'Marbles lineup ready';
   const count = state.race.entries.length;
   $('#marbles-lineup-count').textContent = count + (count === 1 ? ' entrant' : ' entrants');
-  $('#edit-racers').hidden = state.phase !== 'marbles';
+  const names = isMarbles(state.rules) && usesNames(state.rules);
+  $('#edit-racers').hidden = state.phase !== 'marbles' || (names && started);
   const unavailable = busy || !serverOnline;
+  const repeat = $('#repeat-marbles');
+  repeat.hidden = !names || state.phase !== 'marbles';
+  repeat.disabled = unavailable || state.serverRevision !== serverRevision;
+  $('#repeat-marbles-help').hidden = repeat.hidden;
   const markStarted = $('#marbles-started');
   markStarted.hidden = state.phase !== 'marbles' || started;
   markStarted.disabled = unavailable || state.serverRevision !== serverRevision;
@@ -1664,6 +1599,7 @@ $('#copy-racers').addEventListener('click',async () => {
   }
 });
 $('#marbles-started').addEventListener('click',() => act({action:'marbles-started'}));
+$('#repeat-marbles').addEventListener('click',() => act({action:'repeat-marbles'}));
 $('#edit-racers').addEventListener('click',() => act({action:'reopen-marbles'}));
 marblesLaunchForm.addEventListener('submit',async event => {
   event.preventDefault();
@@ -2042,7 +1978,14 @@ function updateWorkflowAction(state) {
   }
 }
 
+function updateSettingsError() {
+  const error = $('#settings-action-error');
+  error.textContent = message;
+  error.hidden = !message;
+}
+
 function render(state) {
+  if (editorPhase !== state.phase && ['idle','paused','complete'].includes(state.phase)) setupFilled = false;
   if (canSaveSetup(state) && state.phase === snapshot?.phase && !setupSaving && savedDraft &&
       displayedServerRules !== JSON.stringify(state.nextRules ?? state.rules) &&
       JSON.stringify(currentRules()) === JSON.stringify(savedDraft)) setupFilled = false;
@@ -2050,6 +1993,7 @@ function render(state) {
   const error = message || state.error;
   $('#notice').hidden = !error;
   $('#notice').textContent = error;
+  updateSettingsError();
   const needsRefresh = state.serverRevision > serverRevision;
   $('#server-update').hidden = state.serverRevision === serverRevision;
   $('#server-update-message').textContent = needsRefresh
@@ -2104,11 +2048,14 @@ async function act(data) {
   render(snapshot);
   try {
     await setupSaving;
-    snapshot = await request('/api/action',data);
+    snapshot = await request('/api/action',data,AbortSignal.timeout(60000));
     if (['restore-defaults','start','start-demo','resume','prepare-round'].includes(data.action)) setupFilled = false;
     return true;
   } catch (error) {
-    message = error.message;
+    if (error.name === 'TimeoutError') {
+      serverOnline = false;
+      message = 'The action took too long. Reconnecting to check whether it completed.';
+    } else message = error.message;
   } finally {
     busy = false;
     currentAction = '';
@@ -2178,8 +2125,14 @@ function confirmRoundAction(title,copy,button) {
   return new Promise(resolve => dialog.addEventListener('close',() => resolve(dialog.returnValue === 'confirm'),{once:true}));
 }
 
+rules.addEventListener('keydown',event => {
+  if (event.key === 'Enter' && event.target instanceof HTMLInputElement && event.target.type !== 'submit') {
+    event.preventDefault();
+  }
+});
 rules.addEventListener('submit',async event => {
   event.preventDefault();
+  if (!['start','start-demo','resume'].includes(event.submitter?.id)) return;
   if (!snapshot || !serverOnline || snapshot.serverRevision !== serverRevision || settingsReview.open || !validateSettings(true)) return;
   const action = snapshot.phase === 'paused' ? 'resume' : event.submitter?.id === 'start-demo' ? 'start-demo' : 'start';
   if (action !== 'resume' && (snapshot.race || snapshot.polls.length || snapshot.requests.some(row => action === 'start-demo' || !row.staged))) {
@@ -2197,29 +2150,25 @@ viewerLimitForm.addEventListener('submit', event => {
   event.preventDefault();
   act({action:'viewer-limit',perPerson:viewerLimitForm.elements.perPerson.value});
 });
-async function returnToSetup(action) {
-  if (await act({action})) {
-    $('#host-movie-form').reset();
-    updateHostMovieMode();
-    $('#host-movie').open = false;
-    $('#queue-search').value = '';
-    $('[data-filter="all"]').click();
-  }
+async function returnToSetup() {
+  const {rules:config,demo} = snapshot;
+  const clear = isMarbles(config) ? usesNames(config) ? 'This clears the current roster.' :
+    'This clears the current race lineup and requests.' : 'This clears the current requests and local poll results.';
+  const external = !demo && !isMarbles(config)
+    ? ' Any poll already published stays on DinkDonk.' : '';
+  if (!await confirmRoundAction('Reset this round?',
+    clear + external + ' Your saved settings are kept. You can choose any round format again.', 'Reset and return to setup')) return;
+  if (!await act({action:'prepare-round',discardActive:true})) return;
+  if (settingsReview.open) closeSettingsReview();
+  $('#host-movie-form').reset();
+  updateHostMovieMode();
+  $('#host-movie').open = false;
+  $('#queue-search').value = '';
+  $('[data-filter="all"]').click();
+  $('.round-mode-picker button[aria-pressed="true"]')?.focus();
 }
-$('#prepare-round').addEventListener('click', async () => {
-  const {requests,polls} = snapshot;
-  if (isMarbles(snapshot.rules)) {
-    if (await confirmRoundAction('Prepare a new round?','Clear the race lineup, requests, and result. Your setup will be kept.','Clear round')) {
-      await returnToSetup('prepare-round');
-    }
-    return;
-  }
-  const queueCount = `${requests.length} ${requests.length === 1 ? 'movie request' : 'movie requests'}`;
-  const pollCount = `${polls.length} ${polls.length === 1 ? 'poll' : 'polls'}`;
-  if (!await confirmRoundAction('Prepare a new round?',
-    `Clear ${queueCount} and the history for ${pollCount}, then return to setup. Your saved settings will be kept.`,'Clear round')) return;
-  await returnToSetup('prepare-round');
-});
+$('#prepare-round').addEventListener('click',returnToSetup);
+$('#review-reset-round').addEventListener('click',returnToSetup);
 $('#restore-defaults').addEventListener('click',() => {
   if (snapshot?.phase !== 'paused') return act({action:'restore-defaults'});
   const baseline = savedDraft;
@@ -2246,7 +2195,6 @@ demoChatForm.addEventListener('submit',async event => {
   if (await act({action:'demo-chat',username:username.value,command:command.value}) && !demoChatForm.hidden) command.select();
 });
 $('#close-demo-vote').addEventListener('click',() => act({action:'close-demo-vote'}));
-$('#end-demo').addEventListener('click',() => returnToSetup(snapshot.phase === 'complete' ? 'prepare-round' : 'stop'));
 apiKeysForm.addEventListener('click',async event => {
   const check = event.target.closest('[data-test-key]');
   if (!check) return;
@@ -2325,9 +2273,10 @@ for (const button of document.querySelectorAll('[data-filter]')) {
 
 async function refresh() {
   if (!busy) {
+    const beforeRequest = snapshot;
     try {
       const {value:state} = await readHostState();
-      if (!busy) {
+      if (!busy && snapshot === beforeRequest) {
         const reconnecting = !serverOnline;
         serverOnline = true;
         if (state.serverRevision > serverRevision && ['idle','complete'].includes(state.phase) && !settingsReview.open && !apiDialog.open &&

@@ -730,6 +730,11 @@ test('host additions override eligibility rules and remain on the first ballot w
   assert.deepEqual(publications[0].ids,[1,2,3]);
   await assert.rejects(session.addHostMovie('Future'),/Open suggestions/);
   await assert.rejects(session.prepareRound(),/Finish voting/);
+  await session.prepareRound(true);
+  await session.tick();
+  assert.equal(session.state.phase,'idle');
+  assert.deepEqual(session.state.polls,[]);
+  assert.equal(publications.length,1);
 });
 
 test('setup edits persist across restart and can be reset without starting a round', async () => {
@@ -1591,6 +1596,33 @@ test('marking a Marbles game started survives restart and clears when editing or
   await restored.prepareRound();
   assert.equal(restored.state.race,null);
   assert.equal(restored.state.phase,'idle');
+});
+
+test('Marbles !play keeps the roster across repeat races and restart', async () => {
+  let time = 100_000;
+  let session = createSession({},null,()=>{},()=>time);
+  await session.start({...defaults,marblesMode:'play'},true);
+  const firstSignup = session.state.startedAt;
+  await session.addChoice('ReturningRacer',true,firstSignup,true,true);
+  await session.prepareMarbles();
+  await session.markMarblesStarted();
+  time += 10_000;
+  await session.repeatMarbles();
+  assert.equal(session.state.phase,'collecting');
+  assert.equal(session.state.race,null);
+  session = createSession({},structuredClone(session.state),()=>{},()=>time);
+  assert.equal(session.state.marblesRepeat,true);
+  await session.addChoice('LateChat',true,firstSignup,true,true);
+  await session.addChoice('returningracer',true,time,true,true);
+  assert.deepEqual(session.state.choiceIds,['choice:ReturningRacer']);
+  assert.deepEqual(session.state.marblesAlreadyIn,{id:'choice:ReturningRacer',at:time});
+  await session.addChoice('SecondRacer',true,time,true,true);
+  await session.prepareMarbles();
+  assert.deepEqual(session.state.race.entries.map(entry => entry.raceName),['ReturningRacer','SecondRacer']);
+  assert.equal(session.state.marblesAlreadyIn,null);
+  await session.prepareRound();
+  assert.deepEqual(session.state.choiceIds,[]);
+  assert.equal(session.state.marblesRepeat,false);
 });
 
 test('SFB7 draws two distinct wildcards and opens one final when the trailer queue completes', async () => {
