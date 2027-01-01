@@ -1,4 +1,4 @@
-export const serverRevision = 49;
+export const serverRevision = 53;
 export const movieFrameRate = 24000 / 1001;
 export const movieFrameMs = 1000 / movieFrameRate;
 export const brandName = 'Conductor’s Booth';
@@ -39,6 +39,8 @@ export function runoffTrailerMinutes(entries,configured = 2) {
   return Math.max(5,configured,Math.ceil((seconds + 60) / 60));
 }
 export const usesNames = rules => isMarbles(rules) ? rules.marblesMode !== 'titles' : rules?.ballotMode === 'people';
+export const marblesConfirmationMs = 10_000;
+export const peopleChoiceLimit = 50;
 export function requestCommands(rules, tvRequestCommand) {
   if (isMarbles(rules) && usesNames(rules)) return [{name:'!play',hint:''}];
   if (usesNames(rules)) return [{name:'!rqchoice',hint:''}];
@@ -371,11 +373,12 @@ export function renderWeightedWheel(panel, state, sound) {
   pointer.setAttribute('aria-hidden','true');
   art.append(canvas,pointer);
   const copy = element('div','wheel-copy');
-  const status = element('p','wheel-status',wheel.startedAt != null ? 'Get ready…' :
-    wheel.lastEliminated ? `${wheel.lastEliminated} is out. ${wheel.entries.length} left.` : 'Ready to spin');
+  const status = element('p','wheel-status',wheel.startedAt != null ? 'Spin starting…' :
+    wheel.lastEliminated ? `${wheel.lastEliminated} is out. ${wheel.entries.length} left.` : 'Waiting for the host to spin');
   status.setAttribute('role','status');
-  const guide = wildcard ? 'Each remaining title has the same chance to advance.' : eliminating ? `Each spin eliminates one choice. More ${wheel.unit} means a smaller slice and a better chance of staying in.` :
-    `One spin picks the winner. More ${wheel.unit} means a bigger slice.`;
+  const guide = wildcard ? 'The wheel picks a finalist at random.' : eliminating
+    ? `Each spin eliminates one choice. Choices with more ${wheel.unit} are more likely to stay in.`
+    : `The wheel picks the winner. Choices with more ${wheel.unit} have better odds.`;
   const odds = element('p','wheel-odds-label',wildcard ? 'Chance of advancing' : eliminating ? 'Chance of going out' : 'Chance of winning');
   list.setAttribute('aria-label',odds.textContent);
   copy.append(element('h2',null,wildcard ? 'Wildcard selection' : wheelModes[wheel.mode] ?? wheelModes.winner),element('p','wheel-guide',guide),status,odds,list);
@@ -405,7 +408,7 @@ export function renderWeightedWheel(panel, state, sound) {
       lastVisualFrame = visualFrame;
     }
     const peg = Math.floor(turns * wheelPegs);
-    if (t > 0 && status.textContent === 'Get ready…') status.textContent = wildcard ? 'Drawing a wildcard…' : eliminating ? 'Spinning to eliminate…' : 'Spinning for the winner…';
+    if (t > 0 && status.textContent === 'Spin starting…') status.textContent = wildcard ? 'Drawing a wildcard…' : eliminating ? 'Spinning to eliminate one choice…' : 'Spinning for the winner…';
     if (peg !== lastPeg && t < 1 && timestamp - lastBeat > 34) {
       lastBeat = timestamp;
       sound?.click();
@@ -424,7 +427,9 @@ export function renderWeightedWheel(panel, state, sound) {
       art.classList.add('wheel-landed');
       list.children[selectedIndex]?.classList.add(eliminating ? 'wheel-eliminated' : 'wheel-selected');
       const survivor = eliminating && wheel.entries.length === 2 ? wheel.entries.find(entry => entry.id !== targetId) : null;
-      status.textContent = survivor ? `${survivor.title} wins!` : selected ? `${selected.title} ${wildcard ? 'advances' : eliminating ? 'is out' : 'wins!'}` : 'Spin complete';
+      status.textContent = survivor ? `Winner · ${survivor.title}` : selected ? wildcard
+        ? `Wildcard finalist · ${selected.title}` : eliminating
+          ? `${selected.title} is out · ${wheel.entries.length - 1} left` : `Winner · ${selected.title}` : 'Spin complete';
       if (elapsed - duration < 350) sound?.land(eliminating && !survivor);
     }
   }

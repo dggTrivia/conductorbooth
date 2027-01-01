@@ -45,6 +45,13 @@ let peopleChoicePrevious = null;
 let setupSaveTimer;
 let setupSaving;
 let setupSaveStatus = '';
+const roundPresetsKey = 'booth-round-presets-v1';
+const roundPresetSelect = $('#round-preset-select');
+let roundPresets = [];
+try {
+  const saved = JSON.parse(localStorage.getItem(roundPresetsKey));
+  if (Array.isArray(saved)) roundPresets = saved.filter(item => typeof item?.name === 'string' && item.config?.pollSettings);
+} catch {}
 const queueOpen = state => ['collecting','reviewing'].includes(state.phase);
 const canSaveSetup = state => state?.serverRevision === serverRevision && ['idle','complete'].includes(state.phase);
 
@@ -385,6 +392,52 @@ function setupPollFields(settings) {
   }
 }
 
+function fillRuleFields(initialRules, genres) {
+  $('#genres').replaceChildren();
+  const zone = $('#zone');
+  if (![...zone.options].some(option => option.value === initialRules.zone)) {
+    const savedZone = element('option',null,initialRules.zone);
+    savedZone.value = initialRules.zone;
+    zone.append(savedZone);
+  }
+  for (const [name,value] of Object.entries(initialRules)) {
+    if (!Array.isArray(value) && rules.elements[name]) {
+      const control = rules.elements[name];
+      if (control.type === 'checkbox') control.checked = value === true;
+      else control.value = value ?? '';
+    }
+  }
+  rules.elements.marblesMode.value = initialRules.marblesMode === 'choices' ? 'play' : initialRules.marblesMode ?? 'off';
+  rules.elements.ballotMode.value = initialRules.ballotMode ?? defaults.ballotMode;
+  peopleChoicePrevious = initialRules.peopleChoicePrevious ?? null;
+  $('#poll-visibility').value = initialRules.pollShared.resultState;
+  $('#poll-broadcast').checked = initialRules.pollShared.broadcast;
+  $('#poll-shuffle').checked = initialRules.pollShared.randomize;
+  $('#tiebreak-margin').value = initialRules.tiebreakMargin ?? defaults.tiebreakMargin;
+  rules.elements.tiebreakTrigger.value = initialRules.autoTiebreak === false ? 'manual' :
+    initialRules.tiebreakMargin > 0 ? 'margin' : 'exact';
+  rules.elements.wheelMode.value = initialRules.wheelMode ?? defaults.wheelMode;
+  rules.elements.blindBooking.value = String(initialRules.blindBooking ?? defaults.blindBooking);
+  const clues = blindClueSettings(initialRules);
+  for (const input of blindClueControls) input.checked = clues[input.dataset.blindClue];
+  setupPollFields(initialRules.pollSettings);
+  rules.elements.sfb7FirstVoteType.value = sfb7FirstVoteType(initialRules);
+  rules.elements.sfb7MaxOptions.value = initialRules.sfb7MaxOptions ?? initialRules.pollSettings[0].maxOptions ?? defaults.pollSettings[0].maxOptions;
+  rules.elements.sfb7AutoTiebreak.checked = sfb7ExactTiebreak(initialRules);
+  const excluded = initialRules.excludedGenres ?? [];
+  $('#genreMode').value = excluded.length && !initialRules.genres.length ? 'exclude' : 'include';
+  const selected = $('#genreMode').value === 'exclude' ? excluded : initialRules.genres;
+  for (const name of genres) {
+      const label = element('label','genre');
+      const input = element('input');
+      input.type = 'checkbox';
+      input.value = name;
+      input.checked = selected.includes(name);
+      label.append(input,element('span',null,name));
+      $('#genres').append(label);
+  }
+}
+
 function renderSetup(state) {
   const editable = ['idle','complete','paused'].includes(state.phase);
   const marbles = isMarbles(state.rules);
@@ -397,6 +450,8 @@ function renderSetup(state) {
   $('.round-mode-picker').hidden = !editable && !settingsReview.open;
   $('#quick-settings').hidden = !editable && !settingsReview.open;
   $('#review-all-settings').disabled = !serverOnline;
+  $('#round-presets').hidden = !canSaveSetup(state);
+  updateRoundPresetButtons();
   $('#review-pause').hidden = !canReview;
   $('#review-pause').disabled = unavailable;
   $('#settings-review-fields').disabled = !editable || unavailable;
@@ -404,50 +459,7 @@ function renderSetup(state) {
     editable ? 'Setup changes are saved for the next round.' :
     canReview ? 'Pause suggestions to edit the round settings.' : 'Round settings are locked until the round ends.';
   if (!setupFilled) {
-    const initialRules = state.nextRules ?? state.rules;
-    $('#genres').replaceChildren();
-    const zone = $('#zone');
-    if (![...zone.options].some(option => option.value === initialRules.zone)) {
-      const savedZone = element('option',null,initialRules.zone);
-      savedZone.value = initialRules.zone;
-      zone.append(savedZone);
-    }
-    for (const [name,value] of Object.entries(initialRules)) {
-      if (!Array.isArray(value) && rules.elements[name]) {
-        const control = rules.elements[name];
-        if (control.type === 'checkbox') control.checked = value === true;
-        else control.value = value ?? '';
-      }
-    }
-    rules.elements.marblesMode.value = initialRules.marblesMode === 'choices' ? 'play' : initialRules.marblesMode ?? 'off';
-    rules.elements.ballotMode.value = initialRules.ballotMode ?? defaults.ballotMode;
-    peopleChoicePrevious = initialRules.peopleChoicePrevious ?? null;
-    $('#poll-visibility').value = initialRules.pollShared.resultState;
-    $('#poll-broadcast').checked = initialRules.pollShared.broadcast;
-    $('#poll-shuffle').checked = initialRules.pollShared.randomize;
-    $('#tiebreak-margin').value = initialRules.tiebreakMargin ?? defaults.tiebreakMargin;
-    rules.elements.tiebreakTrigger.value = initialRules.autoTiebreak === false ? 'manual' :
-      initialRules.tiebreakMargin > 0 ? 'margin' : 'exact';
-    rules.elements.wheelMode.value = initialRules.wheelMode ?? defaults.wheelMode;
-    rules.elements.blindBooking.value = String(initialRules.blindBooking ?? defaults.blindBooking);
-    const clues = blindClueSettings(initialRules);
-    for (const input of blindClueControls) input.checked = clues[input.dataset.blindClue];
-    setupPollFields(initialRules.pollSettings);
-    rules.elements.sfb7FirstVoteType.value = sfb7FirstVoteType(initialRules);
-    rules.elements.sfb7MaxOptions.value = initialRules.sfb7MaxOptions ?? initialRules.pollSettings[0].maxOptions ?? defaults.pollSettings[0].maxOptions;
-    rules.elements.sfb7AutoTiebreak.checked = sfb7ExactTiebreak(initialRules);
-    const excluded = initialRules.excludedGenres ?? [];
-    $('#genreMode').value = excluded.length && !initialRules.genres.length ? 'exclude' : 'include';
-    const selected = $('#genreMode').value === 'exclude' ? excluded : initialRules.genres;
-    for (const name of state.genres) {
-        const label = element('label','genre');
-        const input = element('input');
-        input.type = 'checkbox';
-        input.value = name;
-        input.checked = selected.includes(name);
-        label.append(input,element('span',null,name));
-        $('#genres').append(label);
-    }
+    fillRuleFields(state.nextRules ?? state.rules,state.genres);
     setupFilled = true;
   }
   $('#controls').disabled = !editable || unavailable;
@@ -522,17 +534,19 @@ function renderSetup(state) {
   const namedCount = state.choices?.length ?? 0;
   const approved = peopleOnly ? 0 : state.requests.filter(row => row.status === 'approved').length;
   const ballotCount = approved + namedCount + Number(!!state.includeConductorsChoice);
+  const excess = Math.max(0,namedCount - (state.choiceLimit ?? Infinity));
   const sfb7 = isSfb7(state.rules);
   const minimum = 3 + (state.rules.sfb7Wildcards ?? 1);
   const ready = sfb7 ? approved >= minimum : marbles ? ballotCount > 0 : namedCount ? ballotCount >= 2 : approved >= 2;
   $('#publish-panel').hidden = !canReview;
   $('#publish-heading').textContent = marbles ? 'Marbles lineup' : 'First poll';
-  $('#publish').disabled = unavailable || !ready || state.checkingBallot;
+  $('#publish').disabled = unavailable || !ready || excess > 0 || state.checkingBallot;
   $('#publish-wheel-demo').hidden = sfb7 || marbles || !state.demo || state.serverRevision !== serverRevision;
-  $('#publish-wheel-demo').disabled = unavailable || !ready;
+  $('#publish-wheel-demo').disabled = unavailable || !ready || excess > 0;
   $('#publish-target').textContent = marbles ? 'One marble per entrant · Close entries when ready' : publicationTarget(state);
   $('#publish-readiness').textContent = marbles ? (ballotCount ? String(ballotCount) + ' ready to race' : 'Waiting for entrants') : ready ? `${ballotCount} choices on the first ballot.`
     : sfb7 ? `${approved} of ${minimum} titles approved to publish.` : peopleOnly || namedCount ? 'Add at least two choices to publish.' : `${approved} of 2 titles approved to publish.`;
+  if (excess) $('#publish-readiness').textContent = 'Remove ' + excess + ' to reach the ' + state.choiceLimit + '-viewer limit.';
   renderApprovalProgress($('#host-approval-progress'),state,approved,true);
   const choiceButton = $('#conductors-choice');
   choiceButton.hidden = sfb7 || marbles || state.serverRevision !== serverRevision;
@@ -551,12 +565,19 @@ function renderSetup(state) {
     :
     state.rules.pollSettings.slice(0,2).map(poll => poll.duration + ' min ' + pollTypes[poll.type].toLowerCase())
       .concat((state.rules.autoTiebreak ?? true) ? `${state.rules.pollSettings[2].duration} min tiebreaker ${state.rules.tiebreakMargin ? `within ${state.rules.tiebreakMargin} pp` : 'if tied'}` : 'Manual 1v1 available').join(' · ');
+  const lastCall = $('#last-call');
+  lastCall.hidden = !(marbles && peopleOnly && state.phase === 'collecting');
+  lastCall.dataset.running = Boolean(state.lastCallAt);
+  for (const button of lastCall.querySelectorAll('button')) {
+    button.disabled = unavailable;
+    button.hidden = button.hasAttribute('data-last-call') === Boolean(state.lastCallAt);
+  }
   $('#stop').hidden = state.phase !== 'collecting' || state.serverRevision !== serverRevision;
   $('#stop').disabled = unavailable;
-  $('#stop').textContent = marbles && peopleOnly ? 'Close signups' : 'Close suggestions';
+  $('#stop').textContent = peopleOnly ? 'Close signups' : 'Close suggestions';
   $('#reopen-suggestions').hidden = state.phase !== 'reviewing';
   $('#reopen-suggestions').disabled = unavailable;
-  $('#reopen-suggestions').textContent = marbles && peopleOnly ? 'Reopen signups' : 'Reopen suggestions';
+  $('#reopen-suggestions').textContent = peopleOnly ? 'Reopen signups' : 'Reopen suggestions';
   $('#recovery').hidden = state.phase !== 'publish-error';
   $('#recovery-help').textContent = state.uncertain
     ? 'DinkDonk may already have received the poll. Check DinkDonk and enter the existing poll ID to reconnect.'
@@ -742,6 +763,48 @@ function saveSetup() {
     if (JSON.stringify(currentRules()) !== draft) scheduleSetupSave();
   });
   return setupSaving;
+}
+
+function showRoundPresetFeedback(text) {
+  const node = $('#round-preset-feedback');
+  node.textContent = text;
+  node.hidden = !text;
+}
+
+function updateRoundPresetButtons() {
+  const available = canSaveSetup(snapshot) && serverOnline && !busy;
+  const name = $('#round-preset-name').value.trim();
+  const existing = roundPresets.some(preset => preset.name.toLowerCase() === name.toLowerCase());
+  roundPresetSelect.disabled = !available || !roundPresets.length;
+  $('#round-preset-name').disabled = !available;
+  $('#load-round-preset').disabled = $('#remove-round-preset').disabled = !available || !roundPresetSelect.value;
+  const save = $('#save-round-preset');
+  save.disabled = !available || !name;
+  save.textContent = existing ? 'Update preset' : 'Save preset';
+}
+
+function renderRoundPresets(selected = '') {
+  const placeholder = element('option',null,roundPresets.length ? 'Select a saved preset' : 'No saved presets');
+  placeholder.value = '';
+  roundPresetSelect.replaceChildren(placeholder,...roundPresets.map(({name}) => {
+    const option = element('option',null,name);
+    option.value = name;
+    return option;
+  }));
+  roundPresetSelect.value = selected;
+  updateRoundPresetButtons();
+}
+
+function storeRoundPresets(presets,selected) {
+  try {
+    localStorage.setItem(roundPresetsKey,JSON.stringify(presets));
+  } catch {
+    showRoundPresetFeedback('This browser could not save round presets.');
+    return false;
+  }
+  roundPresets = presets;
+  renderRoundPresets(selected);
+  return true;
 }
 
 const pollFlowArts = {single_choice:'single',multi_choice:'multi',ranked_choice:'ranked',point_assignment:'points',instant_runoff:'elimination'};
@@ -1205,7 +1268,7 @@ function updateSummary() {
   const effective = locked ? snapshot.rules : config;
   const demo = snapshot?.demo && !['idle','complete'].includes(snapshot.phase);
   renderRoundRules($('#rule-summary'),effective,demo,true);
-  $('#announcement').hidden = demo || !['idle','collecting'].includes(snapshot?.phase);
+  $('#announcement').hidden = demo || !['idle','collecting'].includes(snapshot?.phase) || atCapacity(snapshot);
   const announcement = $('#announcement-text');
   const text = announcementText(effective) + (effective.marblesMode === 'titles' ? '\nThe approved titles race in Marbles on Stream.' : '');
   if (announcement.textContent !== text) {
@@ -1232,6 +1295,22 @@ $('#copy-announcement').addEventListener('click',async () => {
   status.hidden = false;
 });
 
+function atCapacity(state) {
+  return state?.choiceLimit > 0 && state.choices.length >= state.choiceLimit;
+}
+
+function filterRoster() {
+  const query = $('#roster-search').value.trim().toLowerCase().replace(/^@/,'');
+  const rows = $('#named-choice-list').children;
+  let matches = 0;
+  for (const row of rows) {
+    row.hidden = !row.firstElementChild.textContent.toLowerCase().includes(query);
+    if (!row.hidden) matches++;
+  }
+  $('#roster-matches').textContent = query ? matches ? matches + ' of ' + rows.length : 'No matching viewers' : '';
+}
+$('#roster-search').addEventListener('input',filterRoster);
+
 function renderQueue(state) {
   const peopleOnly = usesNames(state.rules);
   const collecting = queueOpen(state);
@@ -1252,30 +1331,50 @@ function renderQueue(state) {
     ? 'Add a username here, or have viewers type !rqchoice by itself in DGG chat. Publish the ballot when signups are ready.'
     : 'Enter a username to add an option like Alex Choice. Only the host can add these entries in a title poll.';
   const unavailable = busy || !serverOnline;
-  for (const control of $('#named-choice-form').elements) control.disabled = unavailable;
+  const undo = collecting && state.reviewUndo;
+  $('#review-undo').hidden = !undo;
+  $('#review-undo-title').textContent = undo ? `Last reviewed · ${undo.title}` : '';
+  $('#review-undo-button').disabled = unavailable;
+  $('#review-threshold').hidden = true;
+  if (atCapacity(state)) $('#named-choice-help').textContent = 'Ballot full. Remove a viewer to free a spot.';
+  for (const control of $('#named-choice-form').elements) control.disabled = unavailable || atCapacity(state);
+  $('#named-choice-form button').textContent = marbles ? 'Add racer' : 'Add choice';
+  $('#roster-tools').hidden = !peopleOnly || !choices.length;
+  if ($('#roster-tools').hidden) $('#roster-search').value = '';
   const choiceList = $('#named-choice-list');
   const choiceKey = JSON.stringify([choices,collecting,unavailable]);
   if (choiceList.dataset.key !== choiceKey) {
     choiceList.dataset.key = choiceKey;
-    choiceList.replaceChildren(...choices.map(choice => {
-      const row = element('li');
-      row.append(element('span',null,choice.title));
-      if (collecting) {
+    const existing = new Map([...choiceList.children].map(row => [row.dataset.id,row]));
+    for (const [index,choice] of choices.entries()) {
+      const row = existing.get(choice.id) ?? element('li');
+      row.dataset.id = choice.id;
+      if (!row.firstElementChild) row.append(element('span'));
+      if (row.firstElementChild.textContent !== choice.title) row.firstElementChild.textContent = choice.title;
+      if (collecting && !row.querySelector('button')) {
         const button = element('button','small quiet','Remove');
         button.type = 'button';
-        button.disabled = unavailable;
-        button.setAttribute('aria-label',`Remove ${choice.title}`);
         button.addEventListener('click',() => act({action:'remove-choice',id:choice.id}));
         row.append(button);
       }
-      return row;
-    }));
+      const remove = row.querySelector('button');
+      if (!collecting) remove?.remove();
+      else {
+        remove.disabled = unavailable;
+        remove.setAttribute('aria-label',`Remove ${choice.title}`);
+      }
+      if (choiceList.children[index] !== row) choiceList.insertBefore(row,choiceList.children[index] ?? null);
+    }
+    while (choiceList.children.length > choices.length) choiceList.lastElementChild.remove();
+    filterRoster();
   }
   $('#queue-title').textContent = peopleOnly ? (marbles ? 'Race signups' : 'People’s choices') : 'Request queue';
   for (const selector of ['.filters','.queue-search','#rows']) $(selector).hidden = peopleOnly;
   showConductorsChoice($('#host-choice-card'),state.includeConductorsChoice && (collecting || state.phase === 'paused'),marbles);
   if (peopleOnly) {
-    $('#shortlist-count').textContent = `${choices.length} joined`;
+    $('#shortlist-count').textContent = state.choiceLimit
+      ? choices.length + ' / ' + state.choiceLimit + (atCapacity(state) ? ' · Full' : ' joined')
+      : `${choices.length} joined`;
     $('#empty').hidden = collecting || choices.length > 0;
     $('#empty-title').textContent = marbles ? 'No racers yet' : 'No named choices yet';
     $('#empty-text').textContent = marbles ? 'Open signups to build the lineup.' : 'Open suggestions to build the ballot.';
@@ -1283,6 +1382,15 @@ function renderQueue(state) {
   }
   const count = status => state.requests.filter(row => row.status === status).length;
   const approvedCount = count('approved');
+  const pending = count('pending');
+  const limit = state.rules.autoAt ? Math.max(state.rules.autoAt,isSfb7(state.rules) ? 3 + state.rules.sfb7Wildcards : 2) : null;
+  const needed = limit - approvedCount;
+  const showThreshold = state.phase === 'collecting' && !marbles && limit && needed > 0 && pending >= needed;
+  if (showThreshold) {
+    const warning = $('#review-threshold');
+    warning.hidden = false;
+    warning.textContent = `The ${state.demo ? 'demo vote' : 'first poll'} opens automatically after ${needed} more ${needed === 1 ? 'approval' : 'approvals'}.`;
+  }
   $('#shortlist-count').textContent = `${approvedCount} approved`;
   for (const button of document.querySelectorAll('[data-filter]')) {
     const value = button.dataset.filter;
@@ -1491,6 +1599,7 @@ function workflowStatus(state) {
     publish:state.demo ? 'Starting the local demo poll…' : 'Publishing the approved shortlist…',
     'restore-defaults':'Restoring default settings…',keys:'Saving API connections…'})[currentAction] ?? 'Updating the round…';
   if (isMarbles(state.rules)) {
+    if (state.phase === 'collecting' && state.lastCallAt) return 'Signups close automatically after last call. Prepare the race when ready.';
     if (state.phase === 'collecting') return usesNames(state.rules)
       ? (state.marblesRepeat ? 'Existing racers are still in. New racers can join with !play. Copy or download the refreshed lineup after preparing the race.' :
         state.demo ? 'Add demo racers or simulate !play. Prepare the race when the lineup is ready.' :
@@ -1503,6 +1612,7 @@ function workflowStatus(state) {
     if (state.phase === 'idle') return 'Choose how to collect racers, then open entries or try a local demo.';
   }
   if (state.phase === 'collecting') {
+    if (atCapacity(state)) return 'Ballot full. Publish the vote or remove a viewer to reopen a spot.';
     if (state.rules.ballotMode === 'people') return 'Collect named choices here or with !rqchoice in DGG chat, then publish the ballot.';
     const count = state.requests.filter(item => item.status === 'approved').length;
     const review = state.requests.filter(item => item.status === 'pending').length;
@@ -1978,6 +2088,40 @@ function updateWorkflowAction(state) {
   }
 }
 
+function updateLiveRoundClock(state) {
+  const lastCallSeconds = Math.ceil((state.lastCallAt - Date.now()) / 1000);
+  $('#last-call-note').textContent = !state.lastCallAt ? 'Close signups in' :
+    lastCallSeconds > 0 ? 'Signups close in ' + lastCallSeconds + 's' : 'Closing signups…';
+  const live = $('#live-round-status');
+  live.hidden = ['idle','complete'].includes(state.phase);
+  const stage = $('#live-round-stage');
+  const phase = $('#phase').textContent;
+  if (stage.textContent !== phase) stage.textContent = phase;
+  const latest = state.polls.at(-1);
+  const close = votePhases.includes(state.phase) && !latest?.results ? latest?.endTime :
+    state.phase === 'wheel' && state.wheel?.endAt ? state.wheel.endAt / 1000 : null;
+  const clock = $('#live-round-time');
+  clock.hidden = !close;
+  const value = close ? pollTime(close) : '';
+  const text = value === 'Closed' ? state.phase === 'wheel' ? 'Revealing result…' : 'Counting votes…' : value;
+  if (clock.textContent !== text) clock.textContent = text;
+}
+
+function updateChatRequestsWarning(state) {
+  const warning = $('#chat-requests-warning');
+  let info = '';
+  if (!state.demo && state.phase === 'collecting' && serverOnline) {
+    if (state.chat === 'busy') info = 'DGG requests are coming in faster than the app can check them.';
+    else if (state.chat !== 'connected') info = 'DGG chat is disconnected. New requests may be missed until it reconnects.';
+    if (state.chatDropped) {
+      const missed = state.chatDropped;
+      info += `${info ? ' ' : ''}${missed} ${missed === 1 ? 'request was' : 'requests were'} missed when the queue filled. Ask affected viewers to try again.`;
+    }
+  }
+  warning.hidden = !info;
+  if (warning.textContent !== info) warning.textContent = info;
+}
+
 function updateSettingsError() {
   const error = $('#settings-action-error');
   error.textContent = message;
@@ -2000,10 +2144,15 @@ function render(state) {
     ? 'This tab was opened before the app restarted. Refresh it to use the current setup.'
     : 'The local server is still running the previous version. Restart Conductor’s Booth, then refresh this page.';
   $('#reload-host').hidden = !needsRefresh;
-  const phase = state.phase === 'collecting' && isMarbles(state.rules) && usesNames(state.rules)
+  const phase = state.phase === 'reviewing' && usesNames(state.rules) ? 'Signups closed' :
+    state.phase === 'collecting' && atCapacity(state) ? 'Ballot full' :
+    state.phase === 'collecting' && state.lastCallAt ? 'Last call' :
+    state.phase === 'collecting' && usesNames(state.rules)
     ? 'Signups open' : state.phase === 'trailers' && state.sfb7?.kind === 'runoff' ? 'Runoff trailers' : phases[state.phase];
   $('#phase').textContent = state.demo ? 'Demo · ' + phase : phase;
   $('#phase').dataset.phase = state.phase;
+  updateLiveRoundClock(state);
+  updateChatRequestsWarning(state);
   $('#workflow-status').textContent = workflowStatus(state);
   $('#chat').textContent = !serverOnline ? 'Local server disconnected' : state.chat === 'connected' ? 'DGG connected' : state.chat === 'busy' ? 'DGG queue busy' : 'Connecting to DGG';
   $('#chat').dataset.online = serverOnline && state.chat === 'connected';
@@ -2094,6 +2243,37 @@ rules.addEventListener('invalid',event => {
   }
 },true);
 $('#queue-search').addEventListener('input',() => { if (snapshot) renderQueue(snapshot); });
+$('#review-undo-button').addEventListener('click',() => {
+  if (snapshot?.reviewUndo) void act({action:'undo-review',id:snapshot.reviewUndo.id});
+});
+renderRoundPresets();
+roundPresetSelect.addEventListener('change',updateRoundPresetButtons);
+$('#round-preset-name').addEventListener('input',updateRoundPresetButtons);
+$('#save-round-preset').addEventListener('click',() => {
+  if (!validateSettings({focus:true})) return;
+  const name = $('#round-preset-name').value.trim();
+  if (!name) return;
+  const saved = roundPresets.filter(preset => preset.name.toLowerCase() !== name.toLowerCase());
+  if (saved.length >= 20) return showRoundPresetFeedback('You can save up to 20 presets. Delete one to make room.');
+  saved.push({name,config:currentRules()});
+  saved.sort((a,b) => a.name.localeCompare(b.name));
+  if (storeRoundPresets(saved,name)) showRoundPresetFeedback(`Saved “${name}”.`);
+});
+$('#load-round-preset').addEventListener('click',() => {
+  const preset = roundPresets.find(item => item.name === roundPresetSelect.value);
+  if (!preset || !canSaveSetup(snapshot)) return;
+  fillRuleFields(preset.config,snapshot.genres);
+  updateSummary();
+  validateSettings();
+  scheduleSetupSave();
+  showRoundPresetFeedback(`Loaded “${preset.name}” for the next round.`);
+});
+$('#remove-round-preset').addEventListener('click',() => {
+  const name = roundPresetSelect.value;
+  if (name && storeRoundPresets(roundPresets.filter(item => item.name !== name),'')) {
+    showRoundPresetFeedback(`Deleted “${name}”.`);
+  }
+});
 function updateHostMovieMode() {
   const direct = $('#host-movie-mode').value === 'approve';
   $('#host-movie-enforce').hidden = !direct;
@@ -2219,6 +2399,8 @@ apiKeysForm.addEventListener('submit',async event => {
 });
 $('#publish').addEventListener('click',async () => {
   if (isMarbles(snapshot.rules)) {
+    if (snapshot.lastCallAt > Date.now() && !await confirmRoundAction('End last call early?',
+      'This closes signups immediately and locks the lineup.','Prepare race now')) return;
     const pending = snapshot.requests.filter(row => ['pending','looking'].includes(row.status)).length;
     if (pending && !await confirmRoundAction('Prepare the race?',pending + ' unapproved requests will stay out of the lineup.','Prepare race')) return;
     await act({action:'prepare-marbles'});
@@ -2248,6 +2430,10 @@ $('#spin-wheel').addEventListener('click',() => {
 });
 wheelSoundToggle.addEventListener('change',enableWheelAudio);
 $('#stop').addEventListener('click',() => act({action:'close-suggestions'}));
+for (const button of document.querySelectorAll('[data-last-call]')) {
+  button.addEventListener('click',() => act({action:'last-call',seconds:Number(button.dataset.lastCall)}));
+}
+$('#cancel-last-call').addEventListener('click',() => act({action:'cancel-last-call'}));
 $('#retry-results').addEventListener('click',() => act({action:'retry-results'}));
 $('#end-without-results').addEventListener('click',() => {
   if (window.confirm('End this round without a winner?')) act({action:'end-without-results'});
@@ -2289,6 +2475,7 @@ async function refresh() {
           render(state);
         } else {
           renderPolls(state);
+          updateLiveRoundClock(state);
           updateRequestAge();
         }
       }

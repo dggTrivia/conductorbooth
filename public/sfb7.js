@@ -3,6 +3,8 @@ import {$, activeTrailerRound, createWheelAudio, element, isSfb7, pollTime, post
 const readState = stateReader('/api/overlay');
 const showcase = location.pathname === '/showcase/sfb7';
 const passivePreview = !showcase && new URLSearchParams(location.search).has('preview');
+const previewMode = showcase || passivePreview;
+if (previewMode) $('#stage-context').textContent += ' · Preview';
 const runoffSource = location.pathname === '/trailers' ||
   (showcase && new URLSearchParams(location.search).get('preview') === 'runoff');
 if (runoffSource) document.title = 'Runoff trailers · Conductor’s Booth';
@@ -75,7 +77,7 @@ function trailerFailed(title) {
 
 function advance(step) {
   return request('/api/action',{action:'sfb7-ended',step,player:playerId}).catch(() => {
-    if (step === playingStep) setCaption('Use the host controls to continue');
+    if (step === playingStep) setCaption('Trailer finished','Waiting for the host to continue.');
   });
 }
 
@@ -170,7 +172,7 @@ function requestPlayer() {
         clearTimeout(playerWatchdog);
         const step = playingStep;
         void reportPlayer('blocked');
-        setCaption('Click to play with sound','In OBS, use Interact on this browser source.',true);
+        setCaption('Waiting for trailer playback','The host can start the trailer.',true);
         playerWatchdog = setTimeout(() => {
           if (playingStep === step && playerStatus === 'blocked') trailerFailed('Autoplay was blocked');
         },12000);
@@ -213,9 +215,10 @@ function showTrailer(round,data) {
   playerSlot.hidden = !video;
   if (!video && playerReady) player.stopVideo();
   if (!current) {
-    setCaption(round?.loading ? 'Finding trailers…' : 'Trailers start soon','A two-minute final vote follows the trailers.');
+    setCaption(round?.loading ? 'Finding trailers…' : 'Trailers start soon');
   } else if (data.demo && !video) {
-    setCaption(current.title,showcase ? 'Sample trailer · Showcase preview' : 'Sample card · No demo video for this title');
+    if (showcase) setCaption('Trailer preview');
+    else setCaption(current.title,'Sample card · No demo video for this title');
     featurePoster(current);
     const step = playingStep;
     if (!showcase) demoTimer = setTimeout(() => advance(step),8000);
@@ -229,7 +232,7 @@ function showTrailer(round,data) {
     if (playerReady) loadVideo(video);
     else requestPlayer();
   } else {
-    setCaption(current.title,'Trailer unavailable. The conductor can play it externally or skip.');
+    setCaption('Trailer unavailable','Waiting for the host to continue.');
   }
 }
 
@@ -264,6 +267,51 @@ function renderPicks(data,round,visible) {
   }));
 }
 
+function renderAudienceStatus(data,{activePoll,trailers,current,runoff,spinning,revealing}) {
+  const audience = $('#stage-audience');
+  const status = $('#stage-status');
+  const info = $('#stage-vote-info');
+  const guidance = $('#stage-guidance');
+  const time = activePoll ? pollTime(activePoll.endTime) : null;
+  const voting = !!time && time !== 'Closed';
+  audience.dataset.voting = voting ? 'open' : 'waiting';
+  info.hidden = !voting;
+  guidance.hidden = voting;
+
+  if (voting) {
+    status.textContent = current ? 'Voting open · ' + time + ' left' : 'Voting open';
+    const action = {
+      instant_runoff:'Rank the finalists',
+      ranked_choice:'Rank the finalists',
+      point_assignment:'Give points to the finalists',
+      multi_choice:data.phase === 'first' ? 'Choose your titles' : 'Choose your finalists'
+    }[activePoll.type] ?? (data.phase === 'first' ? 'Choose one title' : 'Choose one finalist');
+    const destination = data.rules?.pollShared?.broadcast === false ? ' on DinkDonk.' : ' via the link in chat.';
+    info.textContent = data.demo && !previewMode ? action + ' · Demo' : action + destination;
+    return;
+  }
+
+  if (activePoll) {
+    status.textContent = 'Voting closed';
+    guidance.textContent = 'Waiting for results.';
+  } else if (data.phase === 'complete') {
+    status.textContent = 'Voting closed';
+    guidance.textContent = data.winner ? '' : 'No winner was selected.';
+    guidance.hidden = Boolean(data.winner);
+  } else if (data.phase === 'publish-error') {
+    status.textContent = 'Waiting for the next vote';
+    guidance.textContent = 'The host is checking the DinkDonk ballot.';
+  } else if (trailers) {
+    status.textContent = current || !spinning && !revealing ? 'Trailer break' : 'First vote closed';
+    guidance.textContent = runoff
+      ? data.sfb7?.timing === 'during' ? 'Runoff when trailers start.' : 'Runoff after trailers.'
+      : 'Final vote after trailers.';
+  } else {
+    status.textContent = data.phase === 'publishing-tiebreak' ? 'Opening the tiebreaker' : runoff ? 'Opening the runoff' : 'Opening the final vote';
+    guidance.hidden = true;
+  }
+}
+
 function render(data) {
   state = data;
   applyTrailerVolume();
@@ -291,14 +339,14 @@ function render(data) {
     data.phase === 'first' ? 'SFB7 first vote' : data.phase === 'tiebreak' ? runoff ? 'Tiebreaker' : 'SFB7 tiebreaker' : data.phase === 'complete' ? data.winner ?? 'Round complete' : runoff ? 'Runoff vote' : 'SFB7 final vote');
   $('#stage-meta').textContent = current ? `Trailer ${round.index + 1} / ${round.queue.length}` :
     activePoll ? pollTime(activePoll.endTime) : data.phase === 'complete' && data.winner ? runoff ? 'Winner' : 'SFB7 winner' : '';
-  const votingInfo = $('#stage-vote-info');
-  votingInfo.hidden = !activePoll;
-  votingInfo.textContent = activePoll ? [current && ('Vote closes in ' + pollTime(activePoll.endTime)),data.demo ? 'Demo vote' : 'dinkdonk.mov/poll/' + activePoll.id].filter(Boolean).join(' · ') : '';
+  renderAudienceStatus(data,{activePoll,trailers,current,runoff,spinning,revealing});
   const next = current && round.queue[round.index + 1];
   $('#stage-next').hidden = !next;
   $('#stage-next').textContent = next ? 'Up next · ' + next.title : '';
   const screen = $('#stage-screen');
-  screen.hidden = spinning || revealing;
+  const ballotOnly = !current && !revealing && !spinning && (activePoll || !trailers && data.phase !== 'complete');
+  screen.hidden = spinning || revealing || ballotOnly;
+  stage.classList.toggle('sfb7-ballot-only',Boolean(ballotOnly));
   renderPicks(data,round,revealing);
   if (!runoff && trailers && !showcase && !passivePreview && !wheelAudioRequested) {
     wheelAudioRequested = true;
@@ -308,7 +356,7 @@ function render(data) {
   renderWeightedWheel($('#stage-wheel'),{phase:spinning ? 'wheel' : '',wheel:spinning ? {...round.wheel,purpose:'wildcard'} : null},wheelSound);
   if (trailers && !spinning && !round?.queue) {
     showTrailer(round,data);
-    setCaption(round?.loading ? 'Finding trailers…' : 'Trailers start soon',runoff ? 'The conductor is preparing the runoff.' : 'A two-minute final vote follows the trailers.');
+    setCaption(round?.loading ? 'Finding trailers…' : 'Trailers start soon');
   } else if (trailers && !spinning) {
     const otherPlayer = !showcase && round.player && round.player.id !== playerId && Date.now() - round.player.seenAt < 12000;
     if (passivePreview) {
@@ -333,28 +381,23 @@ function render(data) {
     clearTimeout(playerWatchdog);
     clearTimeout(demoTimer);
     playerSlot.hidden = true;
-    if (!spinning) setCaption(data.phase === 'first' ? 'Chat’s top two advance' :
-      data.phase === 'complete' ? data.winner ?? 'Round complete' :
-      activePoll ? data.phase === 'tiebreak' ? 'Break the tie' :
-        ['instant_runoff','ranked_choice'].includes(activePoll.type) ? 'Rank your finalists' :
-        activePoll.type === 'point_assignment' ? 'Assign points to finalists' :
-        activePoll.type === 'multi_choice' ? 'Vote for your finalists' : 'Vote for one finalist' : data.phase === 'publish-error' ? 'Waiting for the conductor' : 'Opening the final vote…',
-      activePoll ? data.demo ? 'Local demo vote' : 'dinkdonk.mov/poll/' + activePoll.id : '');
+    if (data.phase === 'complete') setCaption(data.winner ?? 'Round complete');
     if (data.phase === 'complete' && data.winners?.length === 1) featurePoster(data.winners[0]);
   }
   const lineup = $('#stage-lineup');
   lineup.hidden = revealing;
-  const shortlist = round?.queue ?? [...(round?.chat ?? []),round?.conductor,...(round?.wildcards ?? [])]
-    .map((id,index) => {
-      const movie = data.polls[0]?.movies.find(movie => movie.id === id);
-      return movie && {...movie,role:index < 2 ? 'Chat' : index === 2 ? 'Conductor' : 'Wildcard'};
-    }).filter(Boolean);
-  const tieIds = data.phase === 'tiebreak' ? new Set(data.polls.at(-1)?.movies.map(movie => movie.id)) : null;
+  // The trailer queue can omit unplayable or skipped videos. The ballot keeps all finalists.
+  const shortlistIds = runoff ? round?.ballotIds ?? [] : [...(round?.chat ?? []),round?.conductor,...(round?.wildcards ?? [])];
+  const roles = ['Chat finalist','Chat finalist','Conductor’s pick'];
+  const shortlist = shortlistIds.map((id,index) => {
+    const movie = data.polls[0]?.movies.find(entry => entry.id === id);
+    return movie && {...movie,role:runoff ? 'Finalist' : roles[index] ?? 'Wildcard'};
+  }).filter(Boolean);
   const ballots = activePoll?.movies ?? [];
-  let entries = data.phase === 'first' || (runoff && ((!current && activePoll) || !shortlist.length))
-    ? (ballots.length ? ballots : data.polls[0]?.movies.filter(movie => round?.ballotIds?.includes(movie.id)) ?? [])
-    : tieIds ? shortlist.filter(movie => tieIds.has(movie.id)) : shortlist;
-  stage.classList.toggle('sfb7-first-ballot',data.phase === 'first');
+  let entries = shortlist.length ? shortlist : round?.queue ?? [];
+  if (ballots.length) {
+    entries = ballots.map(movie => ({...movie,role:shortlist.find(entry => entry.id === movie.id)?.role}));
+  }
   if (data.phase === 'first' && entries.length > 24) {
     const pages = Math.ceil(entries.length / 24);
     const page = Math.floor(Date.now() / 8000) % pages;
@@ -382,6 +425,14 @@ async function refresh() {
     const data = showcase ? await request('/api/showcase?' + sessionStorage.getItem('booth-overlay-showcase')) : (await readState()).value;
     render(data);
   } catch (error) {
+    const audience = $('#stage-audience');
+    if (audience.dataset.voting === 'open') {
+      audience.dataset.voting = 'waiting';
+      $('#stage-status').textContent = 'Checking vote status';
+      $('#stage-vote-info').hidden = true;
+      $('#stage-guidance').hidden = true;
+      if (!state?.sfb7?.queue || state.sfb7.finished) $('#stage-meta').textContent = '';
+    }
     console.warn('SFB7 stage refresh failed',error);
   }
   setTimeout(refresh,750);

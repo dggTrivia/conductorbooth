@@ -13,8 +13,10 @@
   <header class="topbar">
     <div class="top-inner">
       <div class="identity"><svg class="booth-wordmark" viewBox="0 0 241 66" role="img" aria-label="Conductor’s Booth"><use href="#booth-wordmark"/></svg></div>
+      <nav class="poll-workspace-switch" aria-label="Polling workspace"><a href="/" aria-current="page">Movie polls</a><a href="/chat-polls">Chat polls</a></nav>
       <div class="top-tools">
         <span id="chat" class="connection">Connecting to DGG</span>
+
         <a class="showcase-link" href="/showcase" target="_blank" rel="noopener">Overlay showcase</a>
         <button id="open-api-settings" type="button" aria-haspopup="dialog">
           <span>API connections</span><span id="key-warning" hidden>DinkDonk key needed</span>
@@ -58,6 +60,9 @@
                   <div class="overlay-source-row"><a href="/overlay?style=wheel" target="_blank" rel="noopener">Wheel finale<small class="overlay-size">1920 × 1080 px · Wheel and audio</small></a><button type="button" data-copy="/overlay?style=wheel" aria-label="Copy wheel overlay URL">Copy URL</button></div>
                   <p class="help">Use when Wheel finale is enabled in a regular poll.</p>
                   <label class="poll-check"><input id="overlay-wheel-standby" type="checkbox"> Show standby when the wheel is idle</label>
+                </section>
+                <section class="overlay-stage" aria-label="Chat poll source">
+                  <div class="overlay-source-row"><a href="/overlay/chat-poll" target="_blank" rel="noopener">Chat poll<small class="overlay-size">960 x 900 px</small></a><button type="button" data-copy="/overlay/chat-poll" aria-label="Copy chat poll overlay URL">Copy URL</button></div>
                 </section>
               </section>
             </div>
@@ -117,9 +122,14 @@
       <button type="button" id="reload-host" hidden>Refresh host page</button>
     </div>
     <div class="workflow-next">
+      <div id="live-round-status" class="live-round-status" hidden>
+        <strong id="live-round-stage"></strong>
+        <time id="live-round-time" hidden></time>
+      </div>
       <p id="workflow-status" class="workflow-status" role="status"></p>
       <button id="workflow-next-action" type="button" hidden></button>
     </div>
+    <p id="chat-requests-warning" class="round-warning" role="status" hidden></p>
     <section id="sfb7-handoff" aria-labelledby="sfb7-title" hidden>
       <header><div><h2 id="sfb7-title">SFB7 shortlist</h2><p id="sfb7-status" aria-live="polite"></p></div>
         <a id="trailer-stage-link" href="/sfb7?preview" target="_blank" rel="noopener">Preview SFB7 layout</a>
@@ -274,10 +284,22 @@
             <a class="round-controls-link" href="#round-controls">Round controls</a>
             <p id="demo-publish-note" class="help" hidden>Nothing publishes to DinkDonk.</p>
           </div>
+          <div id="last-call" hidden>
+            <strong>Last call</strong>
+            <span id="last-call-note">Close signups in</span>
+            <button type="button" class="small" data-last-call="15">15s</button>
+            <button type="button" class="small" data-last-call="30">30s</button>
+            <button type="button" class="small" id="cancel-last-call" hidden>Cancel countdown</button>
+          </div>
           <div id="host-approval-progress" class="approval-progress host-approval-progress" hidden>
             <div><strong></strong><span></span></div><progress aria-label="Approvals toward automatic publication"></progress>
           </div>
         </div>
+        <div id="review-undo" class="review-undo" hidden>
+          <p id="review-undo-title" class="help"></p>
+          <button id="review-undo-button" type="button" class="small quiet">Undo last decision</button>
+        </div>
+        <p id="review-threshold" class="round-warning review-threshold" role="status" hidden></p>
         <div class="filters" aria-label="Filter requests">
           <button type="button" data-filter="pending" aria-pressed="false">Needs review <span>0</span></button>
           <button type="button" data-filter="all" aria-pressed="true">All <span>0</span></button>
@@ -309,6 +331,10 @@
               <label>Chat username<input name="username" maxlength="33" placeholder="e.g. ViewerName" required autocomplete="off"></label>
               <button type="submit">Add choice</button>
             </form>
+            <div id="roster-tools" hidden>
+              <input type="search" id="roster-search" aria-label="Find a viewer" placeholder="Find a viewer">
+              <span class="help" id="roster-matches" role="status"></span>
+            </div>
             <ul id="named-choice-list"></ul>
           </div>
         </details>
@@ -334,6 +360,21 @@
           <p class="help" id="setup-round-mode-detail"></p>
         </div>
         <button id="review-all-settings" class="review-all-settings" type="button" aria-haspopup="dialog">Review all settings</button>
+        <details id="round-presets" class="round-presets" hidden>
+          <summary>Saved round presets</summary>
+          <div class="round-preset-fields">
+            <label for="round-preset-select">Choose a preset</label>
+            <select id="round-preset-select"><option value="">Select a saved preset</option></select>
+            <div class="round-preset-actions">
+              <button id="load-round-preset" type="button" class="small">Load preset</button>
+              <button id="remove-round-preset" type="button" class="small quiet">Delete preset</button>
+            </div>
+            <label for="round-preset-name">Save current setup as</label>
+            <input id="round-preset-name" type="text" maxlength="40" placeholder="Preset name" autocomplete="off">
+            <button id="save-round-preset" type="button" class="small">Save preset</button>
+            <p id="round-preset-feedback" class="help" role="status" hidden></p>
+          </div>
+        </details>
         <p id="setup-save-status" class="help" role="status" hidden></p>
         <div class="session-actions" id="session-actions" hidden>
           <button id="conductors-choice" type="button" aria-pressed="false" hidden>Add Conductors Choice</button>

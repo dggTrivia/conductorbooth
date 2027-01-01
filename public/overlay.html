@@ -13,8 +13,8 @@
     <div class="standby-content">
       <div class="overlay-brand standby-mark"><svg class="booth-wordmark" viewBox="0 0 241 66" role="img" aria-label="Conductor’s Booth"><use href="#booth-wordmark"/></svg></div>
       <div>
-        <h1 id="standby-title">Voting starts soon</h1>
-        <p class="standby-intro">Once requests open, send <code>!rqmovie</code> with a title or IMDb link in DGG chat.</p>
+        <h1 id="standby-title">Requests closed</h1>
+        <p class="standby-intro">Wait for requests to open.</p>
         <ul class="overlay-round-context" data-round-context="standby" hidden></ul>
       </div>
       <dl class="standby-facts">
@@ -47,8 +47,8 @@
       <section id="overlay-command" class="overlay-command" aria-label="How to request a movie">
         <p>Request a movie in DGG chat</p>
         <div id="overlay-request-commands" class="overlay-request-commands"></div>
-        <p class="overlay-example">!rqmovie The Thing (1982)<br>!rqmovie imdb.com/title/tt0084787/</p>
       </section>
+      <p id="overlay-request-status" class="overlay-request-status" hidden></p>
       <p id="overlay-poll-title" class="overlay-poll-title" hidden></p>
       <section id="overlay-rules" class="overlay-rules" aria-labelledby="overlay-rules-heading" hidden>
         <h2 id="overlay-rules-heading">Round rules</h2>
@@ -60,7 +60,7 @@
     </div>
     <div id="overlay-choice-card" class="choice-card" hidden></div>
     <section class="overlay-choice-list" hidden>
-      <header class="people-board-header" hidden><h2>Latest signups</h2><p><strong class="people-board-total"></strong> joined</p></header>
+      <header class="people-board-header" hidden><h2>Latest signups</h2><p><strong class="people-board-total"></strong> joined<span class="people-board-capacity" hidden></span></p></header>
       <p class="people-board-empty" hidden>Waiting for the first signup</p>
       <ul id="overlay-named-choices" class="overlay-named-choices" aria-label="Named choices" hidden></ul>
     </section>
@@ -88,7 +88,9 @@
     </section>
     <div class="ribbon-label">
       <div class="overlay-brand"><svg class="booth-wordmark" viewBox="0 0 241 66" role="img" aria-label="Conductor’s Booth"><use href="#booth-wordmark"/></svg></div>
-      <div id="ribbon-command" class="ribbon-commands"></div><span id="ribbon-stage"></span>
+      <span id="ribbon-stage"></span>
+      <div id="ribbon-command" class="ribbon-commands"></div>
+      <p id="ribbon-request-status"></p>
       <ul class="overlay-round-context" data-round-context hidden></ul>
       <div id="ribbon-approval-progress" class="approval-progress" hidden>
         <div><strong></strong><span></span></div><progress aria-label="Approvals toward opening the poll"></progress>
@@ -96,7 +98,7 @@
     </div>
     <div id="ribbon-choice-card" class="choice-card" hidden></div>
     <section class="overlay-choice-list" hidden>
-      <header class="people-board-header" hidden><h2>Latest signups</h2><p><strong class="people-board-total"></strong> joined</p></header>
+      <header class="people-board-header" hidden><h2>Latest signups</h2><p><strong class="people-board-total"></strong> joined<span class="people-board-capacity" hidden></span></p></header>
       <p class="people-board-empty" hidden>Waiting for the first signup</p>
       <ul id="ribbon-named-choices" class="overlay-named-choices" aria-label="Named choices" hidden></ul>
     </section>
@@ -105,6 +107,7 @@
   <section id="blind-booking-overlay" class="blind-booking-overlay blind-ticket" aria-labelledby="blind-booking-title" hidden>
     <div class="blind-booking-summary">
     <h2 id="blind-booking-title">Blind Booking</h2>
+    <p id="blind-booking-stage" class="blind-booking-stage"></p>
     <p class="blind-booking-guide">Titles stay hidden until voting ends.</p>
     <p id="blind-booking-counts"></p>
     <div id="blind-approval-progress" class="approval-progress" hidden>
@@ -117,7 +120,7 @@
       <p id="blind-booking-command-label">Request a title in DGG chat</p>
       <div id="blind-request-commands" class="blind-request-commands"></div>
     </div>
-    <p id="blind-booking-standby" class="help" hidden>Suggestions open after setup.</p>
+    <p id="blind-booking-standby" hidden></p>
     <section id="blind-booking-rules" hidden><h2>Round rules</h2><dl class="round-rules-list"></dl></section>
     </div>
   </section>
@@ -126,7 +129,12 @@
       <div class="marbles-masthead">
         <div class="overlay-brand"><svg class="booth-wordmark" viewBox="0 0 241 66" role="img" aria-label="Conductor’s Booth"><use href="#booth-wordmark"/></svg></div>
         <h1 id="marbles-overlay-title">Marbles on Stream</h1>
-        <p id="marbles-overlay-stage"></p>
+        <div class="race-status">
+          <svg class="race-lock" viewBox="0 0 32 32" aria-hidden="true"><path d="M9 14V10a7 7 0 1 1 14 0v4" fill="none" stroke="currentColor" stroke-width="3.5"/><rect x="4" y="12" width="24" height="18" rx="4" fill="currentColor"/><path d="M16 19v5" stroke="#301722" stroke-width="3.5" stroke-linecap="round"/></svg>
+          <p id="marbles-overlay-stage"></p>
+          <time id="marbles-last-call-clock" aria-label="Time left to sign up" hidden></time>
+        </div>
+        <p id="marbles-overlay-guidance" hidden></p>
       </div>
       <p id="marbles-overlay-command" hidden><code>!play</code><span>Type in DGG chat to join the race</span></p>
       <p class="marbles-tally"><strong id="marbles-overlay-count">0</strong><span id="marbles-count-label">Signed up</span></p>
@@ -141,17 +149,21 @@
     </section>
   </section>
   <button id="overlay-wheel-audio" class="wheel-audio-start" type="button" hidden>Enable wheel sound</button>
-  <p id="overlay-wheel-standby" class="wheel-standby" hidden>Wheel on standby</p>
+  <p id="overlay-wheel-standby" class="wheel-standby" hidden>Waiting for the wheel</p>
+  <section id="wheel-handoff" aria-label="Wheel finale status" hidden>
+    <strong>Voting closed</strong><p id="wheel-handoff-detail"></p>
+  </section>
   <section id="overlay-wheel" class="weighted-wheel" aria-label="Weighted wheel" hidden></section>
   <main id="voting-overlay" class="voting-overlay" aria-label="Movie vote" hidden>
     <header class="vote-header">
       <div class="vote-heading">
         <div class="overlay-brand"><svg class="booth-wordmark" viewBox="0 0 241 66" role="img" aria-label="Conductor’s Booth"><use href="#booth-wordmark"/></svg></div>
-        <p id="vote-phase"></p><h1 id="vote-title"></h1><a id="vote-link" target="_blank" rel="noopener" hidden></a>
+        <p id="vote-phase"></p><h1 id="vote-title"></h1>
+        <p id="vote-action" hidden><strong id="vote-instruction"></strong><span id="vote-chat-hint"> · Link in chat</span></p>
         <div id="runoff-update" class="runoff-update" aria-live="polite" hidden>
           <p id="runoff-step"></p><p id="runoff-detail"></p>
         </div>
-        <ul class="overlay-round-context" data-round-context hidden></ul>
+        <ul class="overlay-round-context" data-round-context="vote" hidden></ul>
       </div>
       <div id="vote-clock-wrap" class="vote-clock-wrap"><span id="vote-clock-label">Voting closes in</span><strong id="vote-clock" class="vote-clock"></strong></div>
     </header>

@@ -84,8 +84,9 @@
   padding-bottom: 16px;
   margin-bottom: clamp(14px,2vw,32px);
 }
-.sfb7-stage-header p { margin: 0 0 8px; color: var(--sfb7-gold); font-size: clamp(16px,1.2vw,24px); }
-.sfb7-stage-header h1 { margin: 0; max-width: 70vw; font-size: clamp(32px,3.2vw,64px); line-height: 1.05; text-wrap: balance; }
+.sfb7-stage-header > div:first-child { flex: 1 1 24rem; min-width: 0; }
+.sfb7-stage-header > div:first-child > p { margin: 0 0 8px; color: var(--sfb7-gold); font-size: clamp(16px,1.2vw,24px); }
+.sfb7-stage-header h1 { margin: 0; max-width: 70vw; font-size: clamp(32px,3.2vw,64px); line-height: 1.05; text-wrap: balance; overflow-wrap: anywhere; }
 #stage-meta { color: var(--sfb7-gold); font-size: clamp(18px,2.4vw,46px); font-variant-numeric: tabular-nums; }
 .sfb7-stage-body {
   display: grid;
@@ -235,8 +236,34 @@
 .trailer-review-tools input { min-width: 0; flex: 1; }
 .trailer-review-tools button { flex: none; }
 
-#stage-vote-info, #stage-next { color: #e9d6bc; font-size: clamp(15px,1.15vw,22px); text-align: right; }
-.sfb7-first-ballot .sfb7-stage-body { grid-template-columns: minmax(0,1fr); }
-.sfb7-first-ballot #stage-screen { display: none; }
-.sfb7-first-ballot #stage-lineup { grid-template-columns: repeat(auto-fit,minmax(min(100%,250px),1fr)); }
+#stage-next { color: #e9d6bc; font-size: clamp(15px,1.15vw,22px); text-align: right; }
+#stage-audience {
+  display: flex;
+  flex: 1 0 100%;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  padding: .55em .8em;
+  border: 1px solid #655543;
+  border-radius: 8px;
+  background: #282321;
+  font-size: clamp(16px,1.3vw,25px);
+}
+#stage-status { color: #ffd28a; font-weight: 800; }
+#stage-audience[data-voting="open"] { border-color: #64816d; background: #1d3027; }
+#stage-audience[data-voting="open"] #stage-status { color: #b9f4cc; }
+#stage-vote-info, #stage-guidance { margin: 0; overflow-wrap: anywhere; }
+@media (max-width: 780px) {
+  .sfb7-stage-controls { justify-items: start; }
+  #stage-next { text-align: left; }
+}
+.sfb7-ballot-only .sfb7-stage-body { grid-template-columns: minmax(0,1fr); }
+.sfb7-ballot-only #stage-lineup { grid-template-columns: repeat(auto-fit,minmax(min(100%,250px),1fr)); }
 #stage-lineup { max-height: 74vh; overflow: auto; }
+@supports (height: 100cqh) {
+  #sfb7-stage { display: grid; height: 100vh; min-height: 0; grid-template-rows: auto minmax(0,1fr); }
+  .sfb7-stage-body { container-type: size; }
+  #stage-screen { width: min(100%,calc(100cqh * 16 / 9)); justify-self: center; }
+  #stage-lineup, #stage-wheel { max-height: 100cqh; }
+  #stage-pick-cards li { min-height: min(60vh,560px,100cqh); }
+}

@@ -6,7 +6,7 @@ import {publicMovies} from './public-movies.js';
 import {createSession} from './session.js';
 import {showcaseSample} from './showcase.js';
 import {defaults, evaluate, finalists, parseFrame, parseQuery, rankMovies, summarizeResults, validateRules} from './rules.js';
-import {blindClueDefaults, runoffReveal, runoffTally, wheelLandingTurn} from './public/shared.js';
+import {blindClueDefaults, peopleChoiceLimit, runoffReveal, runoffTally, wheelLandingTurn} from './public/shared.js';
 import {availableDemoEntries, demoMovies} from './demo.js';
 
 test('showcase uses bounded synthetic rounds and keeps Blind Booking anonymous until its reveal', () => {
@@ -69,6 +69,42 @@ test('named chat choices are unique and work as plain text in both poll rounds',
   }
   assert.deepEqual(posts,[['Alice Choice','Bob Choice'],['Alice Choice','Bob Choice']]);
   assert.equal(session.state.winner,'Alice Choice');
+});
+
+test('People’s Choice limits live and demo signups and frees slots when names are removed', async () => {
+  for (const demo of [false,true]) {
+    const session = createSession({check:async () => {}},null,()=>{},()=>1000);
+    await session.start({...defaults,ballotMode:'people'},demo);
+    for (let i = 0; i < peopleChoiceLimit - 1; i++) await session.addChoice('Viewer' + i);
+    await session.addChoice('FinalViewer',true,1000,demo);
+    await session.addChoice('FINALVIEWER');
+    await session.addChoice('OverTheLimit',true,1000,demo);
+    await assert.rejects(session.addChoice('OverTheLimit'),/50 named choices/);
+    assert.equal(session.state.choiceIds.length,peopleChoiceLimit);
+    assert.equal(session.state.choiceIds.at(-1),'choice:FinalViewer');
+    await session.removeChoice('choice:Viewer0');
+    if (demo) {
+      assert.equal(availableDemoEntries(session.state).length,1);
+      await session.addDemo(5);
+      assert.equal(availableDemoEntries(session.state).length,0);
+    } else {
+      await session.addChoice('OverTheLimit',true,1000,false);
+      assert.equal(session.state.choiceIds.at(-1),'choice:OverTheLimit');
+    }
+    assert.equal(session.state.choiceIds.length,peopleChoiceLimit);
+  }
+});
+
+test('saved over-cap demo ballots keep their names for review before publishing', async () => {
+  const choiceIds = Array.from({length:peopleChoiceLimit + 1},(_,index) => 'choice:Viewer' + index);
+  const saved = {phase:'collecting',demo:true,rules:validateRules({...defaults,ballotMode:'people'}),
+    requests:[],polls:[],choiceIds,startedAt:1000};
+  const session = createSession({},saved,()=>{},()=>1000);
+  assert.deepEqual(session.state.choiceIds,choiceIds);
+  await assert.rejects(session.publish(),/Remove named choices/);
+  await session.removeChoice(choiceIds.at(-1));
+  await session.publish();
+  assert.equal(session.state.polls[0].ids.length,peopleChoiceLimit);
 });
 
 for (const wheelAfter of ['first','second']) {
@@ -669,6 +705,31 @@ test('manual review allows two extra requests beyond the approval limit and free
   await session.setViewerLimit('');
   await submit('Unlimited');
   assert.equal(session.state.requests.at(-1).status,'pending');
+});
+
+test('undo restores the last manual decision and requests declined by its approval limit', async () => {
+  const api = {check:async()=>{},lookup:async title=>({id:title,title,year:2000,genres:[]})};
+  const session = createSession(api,null,()=>{});
+  await session.start({...defaults,mode:'manual',perPerson:1,autoAt:null});
+  await session.suggest({user:'Viewer',query:'First title'});
+  await session.suggest({user:'Viewer',query:'Second title'});
+  const [first,second] = session.state.requests;
+  await session.decide(first.id,'approve');
+  assert.deepEqual(session.state.requests.map(row => row.status),['approved','rejected']);
+  assert.deepEqual(session.reviewUndo,{id:first.id,title:'First title'});
+  await session.undoReview(first.id);
+  assert.deepEqual(session.state.requests,[first,second]);
+  assert.equal(session.reviewUndo,null);
+
+  await session.decide(second.id,'reject');
+  assert.equal(session.state.requests[1].status,'rejected');
+  await session.undoReview(second.id);
+  assert.deepEqual(session.state.requests,[first,second]);
+
+  await session.decide(second.id,'reject');
+  await session.setViewerLimit('2');
+  assert.equal(session.reviewUndo,null);
+  await assert.rejects(session.undoReview(second.id),/no longer available/);
 });
 
 test('the active viewer limit can be raised to three after the first approval', async () => {
@@ -1340,6 +1401,25 @@ test('rule edits respect the per-viewer limit and auto mode rejects extra reques
   }
 });
 
+test('manual rule edits preserve approval-limit rejections and new pending requests at the cap', async () => {
+  const api = {check:async () => {},lookup:async title => ({id:title,title,runtime:90,year:2000,genres:[]})};
+  const session = createSession(api,null,()=>{});
+  await session.start({...defaults,mode:'manual',perPerson:1});
+  for (const query of ['Approval','First queued request','Second queued request']) {
+    await session.suggest({user:'Viewer',query});
+  }
+  await session.decide(session.state.requests[0].id,'approve');
+  await session.suggest({user:'viewer',query:'New request'});
+  await session.pause();
+  await session.resume({...session.state.rules,runtime:120});
+  assert.deepEqual(session.state.requests.map(item => item.status),['approved','rejected','rejected','pending']);
+  for (const item of session.state.requests.slice(1,3)) assert.match(item.reason,/limit 1/);
+
+  await session.pause();
+  await session.resume({...session.state.rules,perPerson:2});
+  assert.deepEqual(session.state.requests.map(item => item.status),['approved','pending','pending','pending']);
+});
+
 
 test('a host decline can be rechecked without bypassing rules, viewer limits or duplicate checks', async () => {
   const api={check:async()=>{},history:async()=>[],
@@ -1546,24 +1626,25 @@ test('title ballots allow host-added viewer choices and ignore !rqchoice signups
   assert.deepEqual(session.state.choiceIds,['choice:Alex']);
 });
 
-test('every demo bank offers 200 distinct entries and supports batches of one and five', async () => {
+test('demo banks offer distinct entries in batches of one and five within each round limit', async () => {
   for (const settings of [{mediaMode:'movie'},{mediaMode:'tv'},{mediaMode:'mixed'},
     {ballotMode:'people'},{marblesMode:'play'},{marblesMode:'titles'}]) {
     const session = createSession({},null,()=>{});
     await session.start({...defaults,...settings},true);
     const nameMode = settings.ballotMode === 'people' || settings.marblesMode === 'play';
+    const limit = settings.ballotMode === 'people' ? peopleChoiceLimit : 200;
     const count = () => nameMode ? session.state.choiceIds.length : session.state.requests.length;
-    assert.equal(availableDemoEntries(session.state).length,200);
+    assert.equal(availableDemoEntries(session.state).length,limit);
     await session.addDemo(1);
     assert.equal(count(),1);
     await session.addDemo(5);
     assert.equal(count(),6);
     while (availableDemoEntries(session.state).length) await session.addDemo(5);
     await session.addDemo(1);
-    assert.equal(count(),200);
+    assert.equal(count(),limit);
     assert.equal(session.state.polls.length,0);
     const ids = nameMode ? session.state.choiceIds : session.state.requests.map(row => row.movie.id);
-    assert.equal(new Set(ids).size,200);
+    assert.equal(new Set(ids).size,limit);
   }
 });
 
@@ -1623,6 +1704,74 @@ test('Marbles !play keeps the roster across repeat races and restart', async () 
   await session.prepareRound();
   assert.deepEqual(session.state.choiceIds,[]);
   assert.equal(session.state.marblesRepeat,false);
+});
+
+test('Marbles last call is optional, cancellable and closes signups at its deadline', async () => {
+  let time = 1_800_000_000_000;
+  const session = createSession({},null,()=>{},()=>time);
+  await session.start({...defaults,marblesMode:'play'},true);
+  const signup = username => session.addChoice(username,true,session.state.startedAt,true,true);
+  await assert.rejects(session.startLastCall(20),/15 or 30/);
+  await signup('First');
+  await session.startLastCall(30);
+  assert.equal(session.state.lastCallAt,time + 30_000);
+  await session.cancelLastCall();
+  assert.equal(session.state.lastCallAt,null);
+  time += 30_000;
+  await session.tick();
+  assert.equal(session.state.phase,'collecting');
+
+  await session.startLastCall(15);
+  const deadline = session.state.lastCallAt;
+  time = deadline - 1;
+  await session.tick();
+  await signup('OnTime');
+  assert.equal(session.state.phase,'collecting');
+  time = deadline;
+  await signup('Late');
+  assert.equal(session.state.phase,'reviewing');
+  assert.equal(session.state.lastCallAt,null);
+  assert.deepEqual(session.state.choiceIds,['choice:First','choice:OnTime']);
+
+  await session.reopenSuggestions();
+  await session.startLastCall(15);
+  time = session.state.lastCallAt;
+  await session.tick();
+  assert.equal(session.state.phase,'reviewing');
+  assert.equal(session.state.lastCallAt,null);
+  await session.prepareMarbles();
+  await session.repeatMarbles();
+  assert.equal(session.state.lastCallAt,null);
+  await session.startLastCall(30);
+  await session.pause();
+  assert.equal(session.state.lastCallAt,null);
+  await session.resume(session.state.rules);
+  await session.startLastCall(15);
+  await session.prepareRound();
+  assert.equal(session.state.lastCallAt,null);
+  await session.start({...defaults,marblesMode:'titles'},true);
+  await assert.rejects(session.startLastCall(15),/Marbles !play signups/);
+});
+
+test('Marbles remembers recent duplicate signups separately and drops confirmations when names are removed', async () => {
+  let time = 100_000;
+  const session = createSession({},null,()=>{},()=>time);
+  await session.start({...defaults,marblesMode:'play'},true);
+  const signup = username => session.addChoice(username,true,session.state.startedAt,true,true);
+  await signup('Alice');
+  await signup('Bob');
+  await signup('ALICE');
+  await signup('BOB');
+  await signup('alice');
+  assert.deepEqual(session.state.marblesConfirmations,[{id:'choice:Alice',at:time},{id:'choice:Bob',at:time}]);
+  assert.deepEqual(session.state.marblesAlreadyIn,{id:'choice:Bob',at:time});
+  await session.removeChoice('choice:Bob');
+  await signup('Bob');
+  assert.deepEqual(session.state.marblesConfirmations,[{id:'choice:Alice',at:time}]);
+  assert.equal(session.state.marblesAlreadyIn,null);
+  time += 10_000;
+  await signup('Bob');
+  assert.deepEqual(session.state.marblesConfirmations,[{id:'choice:Bob',at:time}]);
 });
 
 test('SFB7 draws two distinct wildcards and opens one final when the trailer queue completes', async () => {

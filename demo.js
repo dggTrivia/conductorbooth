@@ -1,5 +1,5 @@
 import {extraDemoMovies} from './demo-bank.js';
-import {conductorsChoice, textChoice, usesNames} from './public/shared.js';
+import {conductorsChoice, isMarbles, peopleChoiceLimit, textChoice, usesNames} from './public/shared.js';
 import {dinkMediaOption, normalize, parseQuery} from './rules.js';
 
 const demoBankSize = 200;
@@ -76,7 +76,8 @@ export function demoBank(mode) {
 export function availableDemoEntries({rules,requests,choiceIds = []}) {
   if (usesNames(rules)) {
     const used = new Set(choiceIds.map(id => id.toLowerCase()));
-    return demoNames.filter(id => !used.has(id.toLowerCase()));
+    const remaining = isMarbles(rules) ? demoNames.length : Math.max(0,peopleChoiceLimit - choiceIds.length);
+    return demoNames.filter(id => !used.has(id.toLowerCase())).slice(0,remaining);
   }
   const used = new Set(requests.map(row => row.movie?.id));
   return demoBank(rules.mediaMode).filter(movie => !used.has(movie.id));

@@ -15,6 +15,7 @@ $runtime = Join-Path $bundle 'runtime'
 $appFiles = @(
     '.env.example', 'README.md', 'package.json', 'server.js', 'private-store.js',
     'rules.js', 'session.js', 'integrations.js', 'blind-booking.js', 'public-movies.js',
+    'chat-poll.js', 'public/chat-polls.html', 'public/chat-poll-overlay.html', 'public/chat-polls.js', 'public/chat-polls.css',
     'demo.js', 'demo-bank.js', 'showcase.js', 'start.bat', 'launch.ps1', 'public/index.html',
     'public/overlay.html', 'public/style.css', 'public/host.js', 'public/overlay.js',
     'public/sfb7.html', 'public/sfb7.js', 'public/sfb7.css',

@@ -1,6 +1,6 @@
 # Conductor’s Booth
 
-Host movie and TV nights with Destiny.gg chat requests, DinkDonk voting, and OBS overlays.
+Host movie and TV nights, run Marbles races, or [poll DGG chat directly](#chat-polls). Chat polls have their own OBS overlay and can run alongside a movie round.
 
 <a href="https://github.com/dggtrivia/conductorbooth/releases/latest/download/Conductors-Booth-Windows-x64.zip"><img src="docs/screenshots/download-windows.png" width="330" alt="Download for Windows x64. ZIP with Node included."></a>
 
@@ -59,15 +59,29 @@ If DinkDonk results become unavailable, check **API connections**, then use **Re
 3. Clear the previous lineup, click **Paste**, and select **Finish**. You can also download the CSV from the Booth and import it in that dialog. Choose a Simulation track and set the bot count to match the number of names.
 4. Click **Marbles game started** to clear the Booth overlay, then use OBS Game Capture for the race and results. After a title race, select **Reset round** to clear the current lineup.
 
-For a second **!play** race, click **Play one more game**. Signed-up racers stay on the roster, and new viewers can join. Copy the fresh lineup after preparing the next race. **Reset round** asks for confirmation before clearing the roster. Your settings stay saved, and you can choose any round format again.
+For **!play** races, use **Find a viewer** to check the roster. **Last call** gives chat 15 or 30 seconds to join before signups close automatically. Cancel the countdown to keep entries open. When time runs out, review the roster and click **Prepare race**.
+
+For another race, click **Play one more game**. Signed-up racers stay on the roster, and new viewers can join. Copy the fresh lineup after preparing the next race. **Reset round** asks for confirmation before clearing the roster. Your settings stay saved, and you can choose any round format again.
 
 **Open Marbles via Steam** works across Steam libraries. On Windows, expand **Launch settings** to save a custom path to the game executable. The path is stored locally on each PC.
+
+## Chat polls
+
+Use **Chat polls** in the top bar to ask a question with 2–10 choices, even while a movie round is running. Add the dedicated **Chat poll** OBS Browser Source at **960 × 900**. Choose the top or bottom anchor before copying its URL. **Inspect overlay** previews your draft. **Overlay demo** lets you try a sample poll on the same canvas. Open **More states** to check hidden results, tiebreakers, connection warnings and ties.
+
+1. Enter a question and choices, or load a preset or saved template. Use `*bold*` and `**italic**` in poll text. Paste images with Ctrl+V or use direct HTTPS image links. You can caption and reorder choices.
+2. Set the voting time. Under **Voting options**, enable multiple choices, side-by-side images for two choices, a timed top-two runoff or a one-time tiebreaker. You can hide results until voting closes.
+3. Start voting once DGG connects. Use **Copy chat announcement** to share the instructions. Viewers send just a number like `2`. With multiple choices enabled they can send `1 3 5` in a single message. The latest valid message replaces their earlier vote. Percentages show the share of voters who selected each option.
+4. Pause, extend or close voting from the host. If DGG disconnects, voting pauses until it reconnects. The optional top-two runoff is off by default. Enable it under **Voting options** and adjust its 45-second timer in minutes and seconds. It starts after a first round with votes. Ties at the cutoff use ballot order. Finalists are renumbered from 1 and everyone votes again, one choice each.
+5. Results stay on stream for 30 seconds by default. Set this to 0 to hide immediately. Review completed rounds and reuse questions in **Poll history**. **Draw a random voter** picks from the most recently closed round.
+
+The app saves the last 20 completed voting rounds locally, including attached images. Active votes clear on a server restart. Saved templates and movie setup presets belong to the browser profile and host address you used.
 
 ## OBS overlays
 
 Open **OBS overlays** in the top bar and click **Copy URL** next to your layout or dedicated source. Add a **Browser Source** in OBS and enter the listed size. The SFB7 and runoff trailer settings show a reminder when their dedicated source is needed. Turn on **Control audio via OBS** for **Wheel finale**, **Runoff trailers**, and **SFB7 Mode** sources. If autoplay is blocked, right-click the source in OBS, select **Interact**, and click **Play trailer** or **Enable wheel sound**.
 
-Open **Overlay showcase** in the host’s top bar to try each layout with sample requests, vote reveals, wheel spins, and Marbles signups. **Runoff trailers** previews the separate OBS source before and during voting, with a switch to the main ballot overlay. Trailer stages use sample cards. **Replay large transfers** shows the longest runoff animation. Wheel previews advance when the spin lands, and **Next elimination** spins the remaining choices. The showcase leaves your live round and saved settings alone.
+Open **Overlay showcase** in the host’s top bar to try each layout with sample requests, vote reveals, wheel spins and Marbles signups. Use **More stages** to check situations such as a busy chat queue, closed voting or reopened signups. The “Link in chat” cue is simulated and sends no message. **Runoff trailers** previews the separate OBS source before and during voting, with a switch to the main ballot overlay. Trailer stages use sample cards. **Replay large transfers** shows the longest runoff animation. Wheel previews advance when the spin lands, and **Next elimination** spins the remaining choices. The showcase leaves your live round and saved settings alone.
 
 ![Overlay showcase previewing Blind Booking tickets and the layout selector](docs/screenshots/overlay-showcase.png)
 
@@ -82,7 +96,7 @@ Open **Overlay showcase** in the host’s top bar to try each layout with sample
 The poll overlay updates as the round progresses. Enable **Show standby screen between rounds** for a waiting screen. Wheel-enabled rounds add a decorative spinning wheel to the poll overlay. Add the **Wheel finale** source to show the actual spin and odds and play its sound effects. Add `&silent` to the wheel URL if a scene needs it muted. See **Overlay URL flags** in the host menu for browser source options.
 
 - **Instant runoff and head-to-head.** Watch eliminated bars drain and votes transfer with each entry fixed in place. Two-choice tiebreakers use a side-by-side ballot.
-- **Blind Booking and People’s Choice.** Blind Booking uses anonymous clue tickets through voting and the wheel, then counts down the results. People’s Choice shows recent signups and the total.
+- **Blind Booking and People’s Choice.** Blind Booking uses anonymous clue tickets through voting and the wheel, then counts down the results. People’s Choice shows available spots and hides the signup command at 50 viewers. Remove a viewer to free a spot.
 - **Marbles.** The overlay shows the !play command, total entrants, and recent signups. Enable **Turn off falling marbles** before copying the URL to keep a static marble border, or add `static_marbles` using the **Overlay URL flags** guide.
 
 | Marbles signups on Glass | Wheel finale enabled on Default |

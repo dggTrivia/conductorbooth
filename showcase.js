@@ -1,6 +1,6 @@
 import {demoBank, demoMovies} from './demo.js';
 import {blindOverlay} from './blind-booking.js';
-import {runoffTrailerMinutes, wheelLandingTurn} from './public/shared.js';
+import {marblesConfirmationMs, namedChoice, peopleChoiceDefaults, peopleChoiceLimit, runoffTrailerMinutes, wheelLandingTurn} from './public/shared.js';
 
 const movies = demoMovies.slice(0,4);
 const blindMovies = demoMovies.slice(0,8);
@@ -8,11 +8,12 @@ const names = ['ProjectorCat','NightOwl','MidnightSnack','PopcornPilot','ReelRun
 const clues = ['Horror · 90–119 min · Isolation, paranoia','Science Fiction · 90–119 min · Survival, deep space',
   'Action · 90–119 min · Time travel, pursuit','Crime · 150–179 min · Nonlinear story, redemption'];
 const stages = {
-  requests:['collecting','busy','idle','paused','reviewing','voting','complete'],
-  runoff:['replay','large','ballot'],trailers:['before','during','ballot'],blind:['requests','ballot','ranked','wheel','winner'],
-  people:['signup','ballot','wheel','winner'],matchup:['ballot','winner'],
+  requests:['collecting','busy','idle','paused','reviewing','voting','complete','movies','tv','reconnecting','queue-busy',
+    'publishing','publish-error','expired'],
+  runoff:['replay','large','ballot'],trailers:['before','during','ballot'],blind:['requests','ballot','ranked','wheel','winner','paused','reviewing'],
+  people:['signup','ballot','wheel','winner','paused','reviewing','limit'],matchup:['ballot','winner'],
   wheel:['ready','spin','eliminate','elimination-ready','winner'],
-  marbles:['signup','titles','marbles','started'],
+  marbles:['signup','titles','closed','marbles','started','paused','reopened','already-in','title-lineup'],
   sfb7:['setup','collecting','paused','first','single','shortlist','wheel','trailers','final','tiebreak','winner']
 };
 
@@ -25,7 +26,17 @@ export function showcaseSample(parameters, now = Date.now()) {
     const value = Number.parseInt(parameters.get(name),10);
     return Number.isFinite(value) ? Math.max(min,Math.min(max,value)) : fallback;
   };
-  return sample({mode,stage,count:integer('count',8,0,200),start:integer('start',now,0,now),
+  const count = integer('count',8,0,mode === 'people' ? peopleChoiceLimit : 200);
+  const format = parameters.get('format') === 'titles' ? 'titles' : 'play';
+  const lastCallAt = integer('lastCallAt',null,0,Number.MAX_SAFE_INTEGER);
+  const confirmations = mode === 'marbles' ? parameters.getAll('confirmation').slice(-8).flatMap(value => {
+    const match = /^(\d{1,3}):(\d{1,13})$/.exec(value);
+    if (!match) return [];
+    const racer = Number(match[1]);
+    const at = Number(match[2]);
+    return racer > 0 && racer <= count && now - at < marblesConfirmationMs ? [{name:'DemoRacer'+racer,at}] : [];
+  }) : [];
+  return sample({mode,stage,count,format,lastCallAt,confirmations,now,start:integer('start',now,0,now),
     spin:integer('spin',20000,2500,25000),step:integer('step',0,0,mode === 'sfb7' ? 4 : mode === 'trailers' ? 3 : 2),
     timing:parameters.get('timing') === 'during' ? 'during' : 'before'});
 }
@@ -38,24 +49,30 @@ function sampleRequests(count, mode = 'movie') {
   }));
 }
 
-function sample({mode,stage,count,start,spin,step,timing}) {
-  const base = {demo:true,tvRequestCommand:true,requests:[],choices:[],polls:[],phase:'collecting',winners:[],
-    rules:{mediaMode:'movie',perPerson:2,autoAt:20,wheelAfter:'off'}};
+function sample({mode,stage,count,start,spin,step,timing,format,lastCallAt,confirmations,now}) {
+  const base = {demo:true,tvRequestCommand:true,chat:'connected',requests:[],choices:[],polls:[],phase:'collecting',winners:[],
+    rules:{mediaMode:'movie',perPerson:2,autoAt:20,wheelAfter:'off',pollShared:{broadcast:true}}};
   const ballot = (id,title,movies) => ({id,title,movies,endTime:(start+180000)/1000});
   const score = (entries,votes) => entries.map((entry,index) => ({...entry,votes:votes[index]}));
   const results = (entries, votes, leaders=[]) => ({options:score(entries,votes),unit:'votes',advanced:[],leaders,voters:23});
   const wheel = entries => ({mode:'winner',unit:'votes',entries,startedAt:start+1200,endAt:start+1200+spin,winnerId:entries[0].id});
+  // Keep the earlier recap clear of the requested ballot, including on Ribbon.
+  const earlierRoundClosedAt = start - 21000;
   const [a,b,c,d] = movies;
   if (mode === 'requests') {
-    Object.assign(base.rules,{mediaMode:'mixed',runtime:180,months:12,genres:['Drama','Thriller'],
+    const mediaMode = stage === 'movies' ? 'movie' : stage === 'tv' ? 'tv' : 'mixed';
+    Object.assign(base.rules,{mediaMode,runtime:180,months:12,genres:['Drama','Thriller'],
       autoAt:stage==='busy'?null:20});
     const mixed = demoBank('mixed').slice(0,4);
     const round = {...ballot('first','Movie and TV vote',mixed),type:'multi_choice'};
     if (stage === 'voting') return {...base,phase:'first',polls:[round]};
     if (stage === 'complete') return {...base,phase:'complete',winner:mixed[0].title,winners:[{...mixed[0],votes:16}],
       polls:[{...round,closedAt:start,results:results(mixed,[16,9,6,4],[mixed[0].id])}]};
-    return {...base,phase:stage === 'busy' ? 'collecting' : stage,
-      requests:stage==='idle'?[]:sampleRequests(count,'mixed'),includeConductorsChoice:stage!=='idle'};
+    if (stage === 'expired') return {...base,phase:'first',polls:[{...round,endTime:(start-1000)/1000}]};
+    if (['publishing','publish-error','idle'].includes(stage)) return {...base,phase:stage};
+    const phase = ['reviewing','paused'].includes(stage) ? stage : 'collecting';
+    const chat = stage === 'reconnecting' ? stage : stage === 'queue-busy' ? 'busy' : base.chat;
+    return {...base,phase,chat,requests:sampleRequests(count,mediaMode),includeConductorsChoice:true};
   }
   if (mode === 'sfb7') {
     const initial = demoMovies.slice(0,8);
@@ -99,7 +116,7 @@ function sample({mode,stage,count,start,spin,step,timing}) {
     const timedQueue = queue.map((movie,index) => ({youtube:String(movie.id),
       sources:[{video:String(movie.id),durationSeconds:85 + 10*index}]}));
     const duration = trailerTiming === 'during' ? runoffTrailerMinutes(timedQueue) : 2;
-    const first = {...ballot('first','First vote',movies),type:'multi_choice',closedAt:start,
+    const first = {...ballot('first','First vote',movies),type:'multi_choice',closedAt:earlierRoundClosedAt,
       results:{...results(movies,[14,12,9,7]),advanced:movies.map(movie => movie.id)}};
     const runoff = {...ballot('runoff','Runoff vote',movies),type:'instant_runoff',endTime:(start + duration * 60000)/1000};
     const voting = stage !== 'before';
@@ -109,16 +126,26 @@ function sample({mode,stage,count,start,spin,step,timing}) {
         step:'showcase-runoff-'+stage+'-'+step,finished:stage === 'ballot'}};
   }
   if (mode === 'marbles') {
-    const recent = Array.from({length:Math.min(count,20)},(_,index) => 'DemoRacer'+(Math.max(0,count-20)+index+1));
-    const titles = stage === 'titles';
-    return {...base,phase:stage === 'marbles' || stage === 'started' ? 'marbles' : 'collecting',
+    const titles = ['titles','title-lineup'].includes(stage) ||
+      (format === 'titles' && ['closed','marbles','started','paused'].includes(stage));
+    const ready = ['marbles','started','title-lineup'].includes(stage);
+    const requests = titles ? sampleRequests(count) : [];
+    const approved = requests.filter(item => item.status === 'approved').length;
+    const closed = stage === 'closed' || (!titles && lastCallAt !== null && lastCallAt <= now);
+    const phase = ready ? 'marbles' : stage === 'paused' ? 'paused' : closed ? 'reviewing' : 'collecting';
+    const signup = !titles && phase === 'collecting';
+    const recent = titles ? [] : Array.from({length:Math.min(count,20)},(_,index) => 'DemoRacer'+(Math.max(0,count-20)+index+1));
+    const notices = signup ? confirmations : [];
+    if (signup && stage === 'already-in' && recent.length && !notices.length) notices.push({name:recent.at(-1),at:start});
+    return {...base,phase,requests,
       rules:{...base.rules,marblesMode:titles?'titles':'play',autoAt:null},
-      requests:titles?sampleRequests(count):[],
-      marbles:{count,recent:titles?[]:recent,racers:stage==='marbles'||stage==='started'?count:null,started:stage==='started'}};
+      marbles:{count:titles ? approved : count,recent,started:stage === 'started',repeat:stage === 'reopened',
+        racers:ready ? titles ? approved : count : null,lastCallAt:signup ? lastCallAt : null,
+        confirmations:notices,alreadyIn:notices.at(-1) ?? null}};
   }
   if (mode === 'runoff') {
     if (stage === 'ballot') return {...base,phase:'runoff',polls:[
-      {...ballot('first','First vote',movies),type:'multi_choice',closedAt:start,results:results(movies,[14,12,9,7])},
+      {...ballot('first','First vote',movies),type:'multi_choice',closedAt:earlierRoundClosedAt,results:results(movies,[14,12,9,7])},
       {...ballot('runoff','Instant runoff',movies),type:'instant_runoff',endTime:(start+120000)/1000}]};
     const scale = stage === 'large' ? 15 : 1;
     const votes = (entries,counts) => score(entries,counts.map(value => value*scale));
@@ -136,7 +163,7 @@ function sample({mode,stage,count,start,spin,step,timing}) {
         {...ballot('runoff','Instant runoff',movies),type:'instant_runoff',closedAt:start,results:count}]};
   }
   if (mode === 'blind') {
-    const phase = {requests:'collecting',ballot:'first',ranked:'runoff',wheel:'wheel',winner:'complete'}[stage];
+    const phase = {requests:'collecting',ballot:'first',ranked:'runoff',wheel:'wheel',winner:'complete',paused:'paused',reviewing:'reviewing'}[stage];
     const booking = {...ballot('blind','Blind Booking',blindMovies),type:'multi_choice',
       blindOptions:blindMovies.map((movie,index) => ({id:movie.id,alias:'Booking '+String.fromCharCode(65+index),
         clue:clues[index] ?? movie.genres.join(' · ')+' · '+(movie.runtime<120?'90–119 min':'120–179 min')}))};
@@ -145,26 +172,31 @@ function sample({mode,stage,count,start,spin,step,timing}) {
     const firstResults = {...results(blindMovies,[15,10,8,6,5,4,3,2]),advanced:finalists.map(movie => movie.id)};
     const ranked = {...ballot('blind-ranked','Blind Booking · Ranked vote',finalists),type:'ranked_choice',
       blindOptions:booking.blindOptions.slice(0,finalists.length),endTime:(start+120000)/1000};
-    const polls = phase === 'collecting' ? [] : phase === 'first' ? [booking] :
-      [{...booking,closedAt:start,results:firstResults},phase === 'runoff' ? ranked : {...ranked,closedAt:start,results:counted}];
+    const polls = ['collecting','paused','reviewing'].includes(phase) ? [] : phase === 'first' ? [booking] :
+      [{...booking,closedAt:earlierRoundClosedAt,results:firstResults},phase === 'runoff' ? ranked : {...ranked,closedAt:start,results:counted}];
     return {...base,phase,rules:{...base.rules,blindBooking:true,wheelAfter:'second',runtime:180,months:12},
       ...blindOverlay({phase,requests:blindMovies.map(movie=>({status:'approved',movie})),
         polls,
         winner:a.title,winners:[a],wheel:stage==='wheel'?wheel(counted.options):null})};
   }
   if (mode === 'people') {
-    const choices = Array.from({length:count},(_,index) => {
-      const name = names[index] ?? 'Viewer'+(index+1);
-      return {id:'choice:'+name,title:name+' Choice',custom:true};
-    });
-    const picked = choices.slice(0,5);
-    const phase = {signup:'collecting',ballot:'first',wheel:'wheel',winner:'complete'}[stage];
-    if (!picked.length) return {...base,choices,rules:{...base.rules,ballotMode:'people',wheelAfter:'first'}};
-    const counted = results(picked,[15,10,6,3,2],[picked[0].id]);
-    return {...base,phase,choices,rules:{...base.rules,ballotMode:'people',wheelAfter:'first'},
-      polls:stage==='signup'?[]:[{...ballot('people','People’s Choice',picked),type:'multi_choice',...(stage==='ballot'?{}:{closedAt:start,results:counted})}],
-      wheel:stage==='wheel'?wheel(counted.options):null,
-      winner:stage==='winner'?picked[0].title:null,winners:stage==='winner'?[picked[0]]:[]};
+    const choices = Array.from({length:stage === 'limit' ? peopleChoiceLimit : count},(_,index) =>
+      namedChoice('choice:'+(names[index] ?? 'Viewer'+(index+1))));
+    const phase = {signup:'collecting',ballot:'first',wheel:'wheel',winner:'complete',paused:'paused',reviewing:'reviewing',limit:'collecting'}[stage];
+    const rules = {...base.rules,ballotMode:'people',autoAt:null,wheelAfter:peopleChoiceDefaults.wheelAfter};
+    const state = {...base,phase,choices,rules,choiceLimit:peopleChoiceLimit};
+    if (!choices.length || ['collecting','paused','reviewing'].includes(phase)) return state;
+    const poll = {...ballot('people','People’s Choice',choices),type:peopleChoiceDefaults.firstVoteType};
+    if (stage === 'ballot') return {...state,polls:[poll]};
+    const votes = choices.map((_,index) => [15,10,6,4,3,2,2,1,1,1][index] ?? 0);
+    const counted = results(choices,votes,[choices[0].id]);
+    const entries = counted.options.filter(option => option.votes > 0).slice(0,peopleChoiceDefaults.wheelSize);
+    counted.advanced = entries.map(option => option.id);
+    counted.advanceLabel = 'On the wheel';
+    const namedWinner = entries[0];
+    return {...state,polls:[{...poll,closedAt:start,results:counted}],
+      wheel:stage === 'wheel' ? wheel(entries) : {mode:'winner',unit:'votes',entries,winnerId:namedWinner.id},
+      winner:stage === 'winner' ? namedWinner.title : null,winners:stage === 'winner' ? [namedWinner] : []};
   }
   if (mode === 'wheel') {
     const eliminating = stage === 'eliminate' || stage === 'elimination-ready';
@@ -187,7 +219,7 @@ function sample({mode,stage,count,start,spin,step,timing}) {
     return {...base,phase:'wheel',wheel:stage==='ready'?{mode:'winner',entries,unit:'votes'}:spinState};
   }
   const prior = results(movies,[10,10,5,3],[a.id,b.id]);
-  const final = {...ballot('matchup','Head-to-head',[a,b]),headToHead:true};
+  const final = {...ballot('matchup','Head-to-head',[a,b]),type:'single_choice',headToHead:true};
   if (stage==='winner') final.results=results([a,b],[10,13],[b.id]);
   return {...base,phase:stage==='winner'?'complete':'tiebreak',polls:[
     ballot('first','First vote',movies),{...ballot('second','Runoff',movies),results:prior},final],

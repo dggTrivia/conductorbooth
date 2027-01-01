@@ -126,6 +126,10 @@ export function parseFrame(frame) {
       const text = data.trim().toLowerCase();
       if (text === '!rqchoice') return {id,user:nick,choice:true,timestamp};
       if (text === '!play') return {id,user:nick,play:true,timestamp};
+      if (/^(?:10|[1-9])(?:[ \t]+(?:10|[1-9])){0,9}$/.test(text)) {
+        const choices = text.split(/[ \t]+/).map(Number);
+        return {id,user:nick,chatVote:choices.length === 1 ? choices[0] : choices,timestamp};
+      }
     }
     const command = typeof data === 'string' && /^!(rqmovie|rqshow)\s+(.+?)\s*$/i.exec(data.trim());
     return typeof nick === 'string' && nick && command

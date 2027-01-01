@@ -1,5 +1,5 @@
 import {$, element, phases, pollTime, poster, renderResultRows, renderRoundRules, request, runoffReveal, statuses} from './shared.js';
-import {movieFrameRate, stateReader} from './shared.js';
+import {marblesConfirmationMs, movieFrameRate, peopleChoiceLimit, stateReader} from './shared.js';
 import {conductorsChoice, createWheelAudio, mediaModes, renderApprovalProgress, renderWeightedWheel, requestCommands, sfb7UsesMainLayout, showConductorsChoice, usesNames} from './shared.js';
 
 const params = new URLSearchParams(location.search);
@@ -65,6 +65,9 @@ function renderRequestCommands(commands) {
       const code = element('code');
       code.append(element('strong',null,name));
       if (hint && list.id !== 'ribbon-command') code.append(document.createTextNode(' ' + hint));
+      if (list.id === 'ribbon-command' && commands.length > 1) {
+        code.append(element('small',null,name === '!rqmovie' ? 'Movies' : 'TV'));
+      }
       return code;
     }));
   }
@@ -82,9 +85,8 @@ function renderRoundContext(data, peopleOnly, mediaMode) {
   const wheelLabel = wheelFinishLabel(data);
   for (const list of contextLists) {
     const placement = list.dataset.roundContext;
-    const mediaAlreadyShown = placement === 'heading' || (!peopleOnly && mediaMode === 'mixed' && (
-      (placement === 'standby' && data.tvRequestCommand) || (placement === 'blind' && data.phase === 'collecting')
-    ));
+    const mediaAlreadyShown = ['heading','vote'].includes(placement) || (!peopleOnly && mediaMode === 'mixed' &&
+      data.tvRequestCommand && data.phase === 'collecting' && (placement === 'blind' || (ribbon && placement === '')));
     const label = mediaAlreadyShown ? '' : media;
     const finishLabel = data.marbles ? 'Marbles on Stream' : wheelLabel;
     const key = label + '|' + finishLabel;
@@ -230,6 +232,14 @@ function renderRunoffFlow(reveal) {
   }
 }
 
+const voteInstructions = {
+  single_choice:'Pick one',
+  multi_choice:'Pick one or more',
+  point_assignment:'Give points to your picks',
+  ranked_choice:'Rank your picks',
+  instant_runoff:'Rank your picks'
+};
+
 function renderVoting(data) {
   const roundName = index => sfb7Main && index > 0 ? ['','SFB7 final vote','SFB7 tiebreaker'][index] :
     data.polls[index]?.headToHead ? 'Head-to-head' : index === 1 && data.polls[index]?.type === 'ranked_choice' ? 'Ranked vote' : roundNames[index];
@@ -241,9 +251,13 @@ function renderVoting(data) {
   const finished = data.polls.findLast(poll => poll.results);
   const index = Math.max(0,data.polls.length - 1);
   const now = Date.now();
-  const ticketPages = ribbon && data.rules?.blindBooking ? Math.max(1,Math.ceil(ballotMovies.length / 12)) : 1;
+  const pageSize = usesNames(data.rules) ? (ribbon ? 10 : wide ? 30 : 18)
+    : ribbon && data.rules?.blindBooking ? 12 : Infinity;
+  const ticketPages = activePoll ? Math.max(1,Math.ceil(ballotMovies.length / pageSize)) : 1;
   const ticketPage = Math.floor(now / 7500) % ticketPages;
   const remaining = activePoll ? Math.max(0,activePoll.endTime * 1000 - now) : 0;
+  const votingOpen = remaining > 0;
+  const counting = !!activePoll && !votingOpen;
   const recapUntil = finished ? (finished.closedAt ?? finished.endTime * 1000) +
     (data.demo ? demoRecapDuration : recapDuration) : 0;
   const summary = finished?.results;
@@ -257,16 +271,22 @@ function renderVoting(data) {
   const resultPages = Math.max(1,Math.ceil((summary?.options.length ?? 0) / resultPageSize));
   const resultPage = Math.floor(resultAge / 8000) % resultPages;
   const resultHeading = roundName(resultRound) + ' results';
-  $('#vote-clock-wrap').hidden = !activePoll;
+  $('#vote-clock-wrap').hidden = !votingOpen;
   $('#vote-clock').textContent = remaining ? pollTime(activePoll.endTime) : '0:00';
-  $('#vote-clock-label').textContent = remaining ? reveal || showRecap ? `${roundName(index)} open` : 'Voting closes in' : 'Counting votes';
+  $('#vote-clock-label').textContent = reveal || showRecap ? `${roundName(index)} closes in` : 'Voting closes in';
   $('#vote-clock-wrap').classList.toggle('vote-clock-ending',remaining > 0 && remaining <= 30000);
-  const status = data.phase === 'publish-error' ? 'Waiting for the host to resume voting.' :
-    activePoll && !remaining ? 'Waiting for final results…' :
-    (reveal || showRecap) && waiting ? 'Opening the next vote…' : '';
+  const status = (showRecap || reveal) && waiting ? 'Next vote opens soon' : '';
+  const voteAction = $('#vote-action');
+  voteAction.hidden = !votingOpen;
+  if (votingOpen) {
+    const hintInChat = (showcase || !data.demo) && data.rules?.pollShared?.broadcast !== false;
+    const instruction = voteInstructions[activePoll.type] ?? 'Vote';
+    $('#vote-instruction').textContent = hintInChat ? instruction : instruction + ' on DinkDonk';
+    $('#vote-chat-hint').hidden = !hintInChat;
+  }
   $('#vote-status').textContent = status;
   $('#vote-status').hidden = !status;
-  const key = JSON.stringify([data.phase,data.demo,data.polls,data.winner,data.winners,showRecap,
+  const key = JSON.stringify([data.phase,data.demo,data.polls,data.winner,data.winners,showRecap,votingOpen,
     blindCountdown?.key ?? reveal?.stage ?? resultPage,!!reveal,!!blindCountdown,ticketPage]);
   if (key === votingKey) return;
   votingKey = key;
@@ -287,21 +307,18 @@ function renderVoting(data) {
   document.body.classList.toggle('vote-recap',!!reveal || showRecap);
   document.body.classList.toggle('vote-runoff-tally',!!reveal);
   document.body.classList.toggle('vote-runoff-winner',outcomeVisible && !!summary?.instantRunoff && !blind);
-  $('#vote-phase').textContent = [data.demo ? 'Demo' : '',blindCountdown ? 'Blind Booking reveal' : reveal ? roundName(resultRound) + ' reveal' : showRecap ? resultHeading :
+  $('#vote-phase').textContent = [data.demo ? 'Demo' : '',counting ? 'Voting closed · Counting votes' :
+    blindCountdown ? 'Blind Booking reveal' : reveal ? roundName(resultRound) + ' reveal' : showRecap ? resultHeading :
     outcomeVisible ? winners.length > 1 ? 'Shared result' : winners.length ? 'Winner announced' : 'Voting complete' :
-    data.phase === 'publish-error' ? 'Vote paused' : waiting ? 'Opening the vote…' : roundName(index)].filter(Boolean).join(' · ');
+    data.phase === 'publish-error' ? 'Voting delayed' : waiting ? 'Voting opens soon' : roundName(index)].filter(Boolean).join(' · ');
   $('#vote-title').hidden = !!blindCountdown || !!reveal || showRecap || winners.length > 0 || (waiting && !poll) ||
-    (sfb7Main && !!activePoll && poll.title?.toLowerCase() === roundName(index).toLowerCase());
+    (!!activePoll && poll.title?.toLowerCase().replace(/^demo · /,'') === roundName(index).toLowerCase());
   $('#vote-title').textContent = outcomeVisible ? 'No winner this round' : poll?.title ?? '';
   $('#runoff-update').hidden = !reveal;
-  $('#runoff-step').textContent = reveal ? `Round ${reveal.round} of ${reveal.rounds} · ${reveal.heading}` : '';
+  $('#runoff-step').replaceChildren(...(reveal ? [element('span','runoff-round',`Round ${reveal.round} of ${reveal.rounds}`),
+    element('span','runoff-step-label',reveal.heading)] : []));
   $('#runoff-detail').textContent = reveal?.detail ?? '';
   renderBlindCountdown(blindCountdown);
-  $('#vote-link').hidden = !activePoll || data.demo;
-  if (activePoll && !data.demo) {
-    $('#vote-link').href = 'https://dinkdonk.mov/poll/'+activePoll.id;
-    $('#vote-link').textContent = 'dinkdonk.mov/poll/'+activePoll.id;
-  }
   $('#vote-winner').hidden = !winners.length;
   $('#vote-winner-posters').replaceChildren(...winners.map(movie => {
     const card = element('figure','vote-winner-movie');
@@ -322,10 +339,12 @@ function renderVoting(data) {
     winners.length > 1 ? 'A shared result — the host makes the final pick.' :
     winners[0]?.votes != null ? `${winners[0].votes} ${finished?.results.unit ?? 'votes'} in the final tally` : 'Chosen by chat';
   $('#vote-current').hidden = !!reveal || showRecap || complete || !poll || !!poll.results;
-  const movies = ticketPages > 1 ? ballotMovies.slice(ticketPage*12,(ticketPage+1)*12) : ballotMovies;
+  const boundary = page => Math.ceil(page * ballotMovies.length / ticketPages);
+  const movies = ticketPages > 1 ? ballotMovies.slice(boundary(ticketPage),boundary(ticketPage+1)) : ballotMovies;
+  $('#vote-options-heading').textContent = ticketPages > 1
+    ? `On the ballot · ${ticketPage+1} / ${ticketPages}` : 'On the ballot';
   const headToHead = headToHeadBallot && !reveal;
   document.body.classList.toggle('vote-head-to-head',headToHead);
-  $('#vote-options-heading').textContent = headToHead ? 'Head-to-head ballot' : 'On the ballot';
   $('#vote-options').style.setProperty('--ballot-count',Math.max(1,movies.length));
   $('#vote-options').style.setProperty('--ticket-columns',Math.max(1,Math.ceil(movies.length / 2)));
   document.body.classList.toggle('vote-large-ballot',movies.length > 8);
@@ -394,13 +413,16 @@ function renderVoting(data) {
   renderRunoffFlow(reveal);
 }
 
-function renderChoiceBoard(choices, peopleOnly, showingQueue) {
+function renderChoiceBoard(choices, peopleOnly, showingQueue, remainingPlaces) {
   const list = $(ribbon ? '#ribbon-named-choices' : '#overlay-named-choices');
   const board = list.parentElement;
   board.hidden = !showingQueue || (!peopleOnly && !choices.length);
   board.classList.toggle('people-board',peopleOnly);
   board.querySelector('.people-board-header').hidden = !peopleOnly;
   board.querySelector('.people-board-total').textContent = choices.length.toLocaleString();
+  const capacity = board.querySelector('.people-board-capacity');
+  capacity.hidden = !(remainingPlaces > 0);
+  capacity.textContent = remainingPlaces > 0 ? ` · ${remainingPlaces.toLocaleString()} ${remainingPlaces === 1 ? 'spot' : 'spots'} left` : '';
   board.querySelector('.people-board-empty').hidden = !peopleOnly || choices.length > 0;
   list.hidden = choices.length === 0;
   const key = JSON.stringify([peopleOnly,choices]);
@@ -430,15 +452,28 @@ function renderChoiceBoard(choices, peopleOnly, showingQueue) {
   list.dataset.choices = key;
 }
 
+const submittedUrl = /(?:\b[a-z][a-z\d+.-]*:\/\/|\bhttps?:\/|\bwww\.|\b(?:[\w-]+\.)+(?:com|org|net|tv|gg|io|example)\b|\b(?:[\w-]+\.)+[a-z]{2,}\/)[^\s<>"']*/gi;
+function overlayRequestText(item) {
+  let title = item.movie?.title ?? item.query ?? '';
+  let reason = item.reason ?? '';
+  if (item.status === 'rejected' || item.status === 'looking') {
+    title = title.replace(submittedUrl,link => /\bimdb\.com\b/i.test(link) ? 'IMDb link' : 'Submitted link');
+    reason = reason.replace(submittedUrl,'the submitted link');
+  }
+  return {title,reason};
+}
+
 function ribbonCard(item, fresh = false) {
   const card = element('div','ribbon-card ' + item.status);
   card.dataset.requestId = item.id;
   card.classList.toggle('ribbon-fresh',fresh && ribbonUpdated.has(item.id));
   const info = element('div','ribbon-info');
-  info.append(element('strong',null,[item.movie?.title ?? item.query,item.movie?.year].filter(Boolean).join(' · ')),
-    element('span','ribbon-status',statuses[item.status] ?? 'Checking'));
-  if (item.reason) info.append(element('span','ribbon-reason',item.reason));
-  card.title = info.textContent;
+  const request = overlayRequestText(item);
+  const title = [request.title,item.movie?.year].filter(Boolean).join(' · ');
+  const status = statuses[item.status] ?? 'Checking';
+  info.append(element('strong',null,title),element('span','ribbon-status',status));
+  if (request.reason) info.append(element('span','ribbon-reason',request.reason));
+  card.title = [title,status,request.reason].filter(Boolean).join(' · ');
   card.append(poster(item.movie),info);
   return card;
 }
@@ -482,7 +517,7 @@ function showRibbon(fresh = false) {
   scrollOne();
 }
 
-function renderRibbon(data) {
+function renderRibbon(data, choiceFull) {
   $('#ribbon').hidden = data.phase === 'idle';
   if (data.phase === 'idle') {
     ribbonSeen.clear();
@@ -496,9 +531,10 @@ function renderRibbon(data) {
   const poll = data.polls.at(-1);
   const peopleOnly = usesNames(data.rules);
   const stage = ['first','runoff','tiebreak'].includes(data.phase) && poll
-    ? `${phases[data.phase]} · ${pollTime(poll.endTime)}` : peopleOnly && data.phase === 'collecting'
-      ? 'Signups open' : phases[data.phase];
+    ? `${phases[data.phase]} · ${pollTime(poll.endTime)}` : requestStage(data.phase,peopleOnly,choiceFull);
   $('#ribbon-stage').textContent = [data.demo ? 'Demo' : '',data.winner ? `Winner · ${data.winner}` : stage].filter(Boolean).join(' · ');
+  $('#ribbon').dataset.stage = data.phase;
+  $('#ribbon').classList.toggle('choice-full',choiceFull);
   if (peopleOnly) $('#ribbon-rules').hidden = true;
   else if (ribbonRules) renderRoundRules($('#ribbon-rules dl'),data.rules ?? {},data.demo);
   const items = [...data.requests].reverse();
@@ -528,11 +564,12 @@ function row(item) {
   node.dataset.requestId = item.id;
   const info = element('div','overlay-info');
   const movie = item.movie;
-  const title = [movie?.title ?? item.query,movie?.year,movie?.mediaType === 'tv' ? 'TV' : null].filter(Boolean).join(' · ');
+  const request = overlayRequestText(item);
+  const title = [request.title,movie?.year,movie?.mediaType === 'tv' ? 'TV' : null].filter(Boolean).join(' · ');
   info.append(element('strong',null,title));
-  if (item.reason) info.append(element('span','overlay-reason',item.reason));
+  if (request.reason) info.append(element('span','overlay-reason',request.reason));
   else if (item.status === 'looking') info.append(element('span',null,'Checking movie…'));
-  node.title = [title,item.reason].filter(Boolean).join(' · ');
+  node.title = [title,request.reason].filter(Boolean).join(' · ');
   node.append(poster(movie),info);
   return node;
 }
@@ -694,7 +731,106 @@ function showRequestPages() {
   }
 }
 
+function showRepeatNotice(marbles) {
+  const line = $('#marbles-already-in');
+  const now = Date.now();
+  const cutoff = now - marblesConfirmationMs;
+  const entries = marbles?.confirmations ?? (marbles?.alreadyIn ? [marbles.alreadyIn] : []);
+  // The API filters the full roster. Use the local roster too when every name is available.
+  const roster = marbles && marbles.recent?.length === marbles.count ? new Set(marbles.recent) : null;
+  const current = entries
+    .filter(entry => entry?.name && entry.at > cutoff && (!roster || roster.has(entry.name)))
+    .sort((a,b) => a.at - b.at);
+  const names = [...new Set(current.map(entry => entry.name))];
+  const grouped = names.length > 1;
+  const pageSize = 3;
+  const pages = Math.max(1,Math.ceil(names.length / pageSize));
+  const pageDuration = Math.min(2000,Math.floor(marblesConfirmationMs / pages));
+  const page = Math.floor(Math.max(0,now - (current[0]?.at ?? now)) / pageDuration) % pages;
+  const visible = names.slice(page * pageSize,(page + 1) * pageSize);
+  const key = JSON.stringify([grouped,visible]);
+  line.hidden = names.length === 0;
+  if (line.dataset.names === key) return;
+  line.dataset.names = key;
+  if (!visible.length) {
+    line.replaceChildren();
+  } else if (!grouped) {
+    line.replaceChildren(element('strong',null,visible[0]),element('span',null,' is already in the race'));
+  } else {
+    const namesLine = element('span','marbles-confirmed-names');
+    for (const [index,name] of visible.entries()) {
+      namesLine.append(element('strong',null,index < visible.length - 1 ? name + ',' : name));
+      if (index < visible.length - 1) namesLine.append(' ');
+    }
+    line.replaceChildren(element('span',null,'Already in the race '),namesLine);
+  }
+}
+
+let marblesClockTimer;
+function renderMarblesSignup(panel, data, signup) {
+  clearTimeout(marblesClockTimer);
+  const deadline = data.marbles.lastCallAt;
+  const remaining = signup && Number.isFinite(deadline) && deadline > 0 ? deadline - Date.now() : null;
+  const lastCall = remaining > 0;
+  const expired = remaining !== null && remaining <= 0;
+  panel.classList.toggle('marbles-last-call',lastCall);
+  panel.classList.toggle('marbles-signups-expired',expired);
+  const clock = $('#marbles-last-call-clock');
+  clock.hidden = !lastCall;
+  if (lastCall) {
+    clock.textContent = pollTime(deadline / 1000);
+    clock.dateTime = `PT${Math.ceil(remaining / 1000)}S`;
+    marblesClockTimer = setTimeout(() => {
+      if (!panel.hidden) renderMarblesSignup(panel,data,signup);
+    },remaining % 1000 || 1000);
+  }
+  $('#marbles-overlay-command').hidden = !signup || expired;
+  $('#marbles-overlay-stage').textContent = lastCall ? 'Last call' : expired ? 'Signups closed' : ({
+    idle:'Signups opening soon',
+    collecting:data.marbles.repeat ? 'Signups reopened · Existing racers stay in' : 'Signups open',
+    reviewing:'Signups closed',
+    marbles:usesNames(data.rules) ? 'Signups closed' : 'Requests closed'
+  })[data.phase];
+  const message = ({
+    idle:'Wait for signups to open.',
+    collecting:!data.marbles.repeat && !lastCall && !expired ? 'One entry per viewer' : '',
+    marbles:'Preparing the race'
+  })[data.phase] ?? '';
+  const guidance = $('#marbles-overlay-guidance');
+  guidance.hidden = !message;
+  guidance.textContent = message;
+}
+
+function animateMarblesRoster(elements, positions, arrivals) {
+  const moves = elements.filter(item => positions.has(item)).map(item => {
+    const previous = positions.get(item);
+    const current = item.getBoundingClientRect();
+    return {item,x:previous.left-current.left,y:previous.top-current.top};
+  });
+  const vertical = moves.every(move => Math.abs(move.x) < 1);
+  const duration = ribbon ? 300 : 420;
+  const timing = {id:'marbles-shift',duration,easing:'cubic-bezier(.16,1,.3,1)'};
+  for (const {item,x,y} of moves) {
+    if (Math.abs(x) < 1 && Math.abs(y) < 1) continue;
+    if (vertical) {
+      item.animate([{translate:`0 ${y}px`},{translate:'0 0'}],timing);
+    } else {
+      // Keep movement inside each destination card when a name wraps to another column.
+      const offset = x ? Math.sign(x) * 12 : Math.sign(y) * 8;
+      const start = x ? `${offset}px 0` : `0 ${offset}px`;
+      item.firstElementChild.animate([{translate:start,opacity:0},{translate:'0 0',opacity:1}],timing);
+    }
+  }
+  if (vertical && moves.some(move => move.y < -1)) {
+    for (const item of elements) {
+      if (arrivals.has(item.textContent)) item.animate([{opacity:0},{opacity:1}],
+        {id:'marbles-shift',delay:duration,duration:160,fill:'backwards'});
+    }
+  }
+}
+
 function renderMarbles(data) {
+  clearTimeout(marblesClockTimer);
   const panel = $('#marbles-overlay');
   const names = data.marbles && usesNames(data.rules);
   const wasShowing = !panel.hidden;
@@ -710,25 +846,17 @@ function renderMarbles(data) {
   const preceding = wasShowing ? marblesData : null;
   marblesData = data;
   const signup = data.phase === 'collecting';
+  panel.dataset.stage = data.phase;
+  renderMarblesSignup(panel,data,signup);
   $('#marbles-overlay-title').textContent = data.demo ? 'Demo · Marbles on Stream' : 'Marbles on Stream';
-  $('#marbles-overlay-stage').textContent = ({
-    idle:'Signups opening soon', collecting:data.marbles.repeat ? 'Signups reopened · Existing racers stay in' : 'Signups open', reviewing:'Signups closed',
-    marbles:'Race lineup ready'
-  })[data.phase];
-  $('#marbles-overlay-command').hidden = !signup;
   const count = data.marbles.racers ?? data.marbles.count;
   $('#marbles-overlay-count').textContent = count.toLocaleString();
-  $('#marbles-count-label').textContent = names ? 'Signed up' : 'In the lineup';
-  $('#marbles-overlay-lineup').hidden = !names || data.phase === 'idle';
+  $('#marbles-count-label').textContent = names && data.phase !== 'marbles' ? 'Signed up' : 'In the lineup';
+  $('#marbles-overlay-lineup').hidden = !names || !signup;
   $('#marbles-empty').hidden = count > 0 || !signup;
-  const confirmation = $('#marbles-already-in');
-  const alreadyIn = names && signup && data.marbles.alreadyIn;
-  const showConfirmation = alreadyIn && Date.now() - alreadyIn.at < 5500;
-  confirmation.hidden = !showConfirmation;
-  const copy = showConfirmation ? alreadyIn.name + ' is already in the race' : '';
-  if (confirmation.textContent !== copy) confirmation.textContent = copy;
+  showRepeatNotice(names && signup ? data.marbles : null);
   const recent = $('#marbles-recent');
-  if (!names || data.phase === 'idle') {
+  if (!names || !signup) {
     recent.replaceChildren();
     return true;
   }
@@ -742,37 +870,49 @@ function renderMarbles(data) {
   const rows = ribbon ? 1 : Math.max(1,Math.floor((available + gap) / (rowHeight + gap)));
   const limit = rows * columns;
   const latest = data.marbles.recent.slice(-limit).reverse();
+  $('#marbles-recent-heading').textContent = count > latest.length
+    ? 'Latest ' + latest.length + ' of ' + count.toLocaleString() + ' racers'
+    : signup ? 'Latest racers' : 'Race lineup';
   const existing = [...recent.children];
   if (latest.length === existing.length && latest.every((name,index) => name === existing[index].textContent)) return true;
   const previousNames = new Set(preceding?.marbles.recent);
   const arrivals = new Set(preceding?.phase === 'collecting' && signup
     ? latest.filter(name => !previousNames.has(name)) : []);
   const animateMovement = arrivals.size > 0 && !reducedMotion.matches;
-  const positions = new Map(animateMovement ? existing.map(item => [item,item.getBoundingClientRect()]) : []);
+  const departures = existing.filter(item => !data.marbles.recent.includes(item.textContent));
+  const moveRoster = !reducedMotion.matches && preceding?.phase === 'collecting' &&
+    ((arrivals.size > 0 && arrivals.size <= columns) || (arrivals.size === 0 && departures.length === 1));
+  const positions = new Map(moveRoster ? existing.map(item => [item,item.getBoundingClientRect()]) : []);
   const byName = new Map(existing.map(item => [item.textContent,item]));
-  const elements = latest.map(name => byName.get(name) ?? element('li',null,name));
+  const elements = latest.map(name => {
+    if (byName.has(name)) return byName.get(name);
+    const item = element('li');
+    item.append(element('span','marbles-racer-name',name));
+    const hue = [...name].reduce((hash,c) => (hash * 31 + c.codePointAt(0)) % 360,0);
+    item.style.setProperty('--racer-hue',String((hue * 137) % 360));
+    return item;
+  });
   for (const [index,item] of elements.entries()) {
     if (recent.children[index] !== item) recent.insertBefore(item,recent.children[index] ?? null);
   }
   while (recent.children.length > elements.length) recent.lastElementChild.remove();
 
-  if (animateMovement) {
-    for (const item of elements) item.getAnimations().find(animation => animation.id === 'marbles-shift')?.cancel();
-    const moves = elements.map(item => {
-      const previous = positions.get(item);
-      const current = item.getBoundingClientRect();
-      // Keep row changes vertical so names never slide across other columns.
-      return {item, x:previous && previous.top === current.top ? previous.left - current.left : ribbon && !previous ? -14 : 0,
-        y:previous ? previous.top - current.top : ribbon ? 0 : -10};
-    });
-    for (const {item,x,y} of moves) {
-      if (!x && !y) continue;
-      item.animate([{transform:'translate(' + x + 'px,' + y + 'px)'},{transform:'none'}],
-        {id:'marbles-shift',duration:ribbon ? 300 : 420,easing:'cubic-bezier(.16,1,.3,1)'});
+  for (const item of elements) {
+    for (const animation of item.getAnimations({subtree:true})) {
+      if (animation.id === 'marbles-shift') animation.cancel();
     }
   }
+  if (moveRoster) animateMarblesRoster(elements,positions,arrivals);
+  if (animateMovement) {
+    const total = $('#marbles-overlay-count');
+    total.getAnimations().forEach(animation => animation.cancel());
+    total.animate([{transform:'scale(1)'},{transform:'scale(1.18)',color:'#ffda91',offset:.32},{transform:'scale(1)'}],
+      {duration:560,easing:'ease-out'});
+  }
   for (const item of elements) {
-    if (arrivals.has(item.textContent)) item.classList.add('recent-racer');
+    if (!arrivals.has(item.textContent)) continue;
+    item.style.setProperty('--arrival-delay',Math.min(4, elements.indexOf(item)) * 50 + 'ms');
+    item.classList.add('recent-racer');
   }
   return true;
 }
@@ -821,13 +961,15 @@ function updateMarbleArtwork(data) {
   const active = !!data.marbles && !data.marbles.started && !wheelOnly &&
     (['collecting','reviewing','paused','marbles'].includes(data.phase) || (data.phase === 'idle' && alwaysOn));
   document.body.classList.toggle('overlay-marbles-theme',active);
+  marbleArtwork.classList.toggle('lineup-locked',active && ['reviewing','marbles'].includes(data.phase));
   if (!active) {
     marbleArtwork.remove();
     return;
   }
   if (!marbleArtwork.childElementCount) buildMarbleArtwork();
-  const compact = data.phase === 'marbles' || (usesNames(data.rules) && data.phase !== 'paused');
-  const target = !ribbon ? document.body : data.phase === 'paused' ? $('#editing-overlay') : compact ? $('#marbles-overlay')
+  const paused = data.phase === 'paused' || requestChatUnavailable(data);
+  const compact = data.phase === 'marbles' || (usesNames(data.rules) && !paused);
+  const target = !ribbon ? document.body : paused ? $('#editing-overlay') : compact ? $('#marbles-overlay')
     : data.phase === 'idle' ? $('#standby') : $('#ribbon');
   if (marbleArtwork.parentElement !== target) target.prepend(marbleArtwork);
 }
@@ -880,6 +1022,16 @@ function updateWheelBackdrop(data) {
   panel.prepend(wheelBackdrop);
 }
 
+function requestChatUnavailable(data) {
+  return (showcase || !data.demo) && data.phase === 'collecting' && ['connecting','reconnecting','busy'].includes(data.chat);
+}
+
+function requestStage(phase,signup,choiceFull) {
+  if (choiceFull) return 'Ballot full';
+  if (phase === 'collecting') return signup ? 'Signups open' : 'Requests open';
+  return signup ? 'Signups closed' : 'Requests closed';
+}
+
 function render(data) {
   updateMarbleArtwork(data);
   if (wheelOnly || inlineWheel) renderWeightedWheel($('#overlay-wheel'),data,wheelOnly ? wheelSound : undefined);
@@ -889,13 +1041,29 @@ function render(data) {
     $('#overlay-wheel-standby').hidden = !!data.marbles?.started || !alwaysOn || !$('#overlay-wheel').hidden;
     return;
   }
+  const showWheelHandoff = alwaysOn && data.phase === 'wheel' && !inlineWheel && !data.wheel?.startedAt;
+  $('#wheel-handoff').hidden = !showWheelHandoff;
+  if (showWheelHandoff) $('#wheel-handoff-detail').textContent = data.wheel?.mode === 'elimination'
+    ? 'The last option left on the wheel wins.' : 'The wheel picks the winner.';
   const trailerBreak = data.phase === 'trailers';
-  const editing = data.phase === 'paused' || trailerBreak;
+  const chatUnavailable = requestChatUnavailable(data);
+  const editing = data.phase === 'paused' || trailerBreak || chatUnavailable;
   $('#editing-overlay').hidden = !editing;
   if (editing) {
     const [title,detail] = $('#editing-overlay h1').querySelectorAll('span');
-    title.textContent = trailerBreak ? data.sfb7?.kind === 'runoff' ? 'Runoff trailer break' : 'SFB7 trailer break' : 'Pause your suggestions,';
-    detail.textContent = trailerBreak ? data.sfb7?.kind === 'runoff' ? 'Runoff starts after trailer review or playback' : 'Final vote after the trailers' : 'editing rules!';
+    const isSignup = usesNames(data.rules);
+    title.textContent = isSignup ? 'Signups paused' : 'Requests paused';
+    detail.textContent = isSignup
+      ? 'Wait for signups to reopen.' : 'The host is editing the rules. Wait for requests to reopen.';
+    if (isSignup && data.marbles) detail.textContent = 'Wait for signups to reopen before typing !play.';
+    if (chatUnavailable) detail.textContent = data.chat === 'busy'
+      ? 'Chat is busy. Wait for the queue to clear.' : 'Waiting for DGG chat to reconnect.';
+    if (trailerBreak) {
+      title.textContent = 'Trailer break';
+      detail.textContent = data.sfb7?.kind === 'runoff'
+        ? data.sfb7.timing === 'during' ? 'The runoff opens when the trailers start.' : 'Vote in the runoff after the trailers.'
+        : 'The final vote follows the trailers.';
+    }
     $('#editing-overlay').classList.toggle('sfb7-break',trailerBreak);
     for (const selector of ['#standby','#overlay','#ribbon','#voting-overlay','#blind-booking-overlay','#marbles-overlay']) $(selector).hidden = true;
     ribbonMotion?.cancel();
@@ -908,8 +1076,10 @@ function render(data) {
   if (renderMarbles(data)) return;
   const mediaMode = data.rules?.mediaMode ?? 'movie';
   const commands = requestCommands(data.rules,data.tvRequestCommand);
-  const requestLabel = peopleOnly ? 'Join the ballot in DGG chat' : mediaMode === 'tv' ? 'Request a TV show in DGG chat' :
+  const requestLabel = peopleOnly ? 'Type this in DGG chat to join the ballot' : mediaMode === 'tv' ? 'Request a TV show in DGG chat' :
     mediaMode === 'mixed' ? 'Request a movie or TV show in DGG chat' : 'Request a movie in DGG chat';
+  const closedMessage = data.marbles ? 'Preparing the race lineup.' : peopleOnly
+    ? 'Preparing the ballot.' : 'Reviewing titles before the vote.';
   renderRoundContext(data,peopleOnly,mediaMode);
   renderRequestCommands(commands);
   const blindRequests = data.blindCounts && (['collecting','reviewing'].includes(data.phase) || (data.phase === 'idle' && alwaysOn));
@@ -919,10 +1089,14 @@ function render(data) {
     const {submitted,approved} = data.blindCounts;
     const meter = $('#blind-approval-progress');
     renderApprovalProgress(meter,data,approved);
-    $('#blind-booking-counts').textContent = [data.phase === 'reviewing' ? 'Suggestions closed' : '',`${submitted} submitted`,meter.hidden ? `${approved} approved` : ''].filter(Boolean).join(' · ');
+    const accepting = data.phase === 'collecting';
+    $('#blind-booking-stage').textContent = accepting ? 'Requests open' : 'Requests closed';
+    $('#blind-booking-overlay').dataset.accepting = accepting;
+    $('#blind-booking-counts').textContent = [`${submitted} submitted`,meter.hidden ? `${approved} approved` : ''].filter(Boolean).join(' · ');
     $('#blind-booking-command-label').textContent = requestLabel;
     $('#blind-booking-command').hidden = data.phase !== 'collecting';
-    $('#blind-booking-standby').hidden = data.phase !== 'idle';
+    $('#blind-booking-standby').hidden = accepting;
+    $('#blind-booking-standby').textContent = data.phase === 'idle' ? 'Wait for requests to open.' : closedMessage;
     const rules = $('#blind-booking-rules');
     if (ribbon && ribbonRules) renderRoundRules(rules.querySelector('dl'),data.rules,data.demo);
     ribbonMotion?.cancel();
@@ -936,31 +1110,30 @@ function render(data) {
     return;
   }
   const choices = data.marbles ? data.marbles.recent.map(title => ({title})) : data.choices ?? [];
+  const collecting = data.phase === 'collecting';
+  const choiceLimit = data.choiceLimit ?? peopleChoiceLimit;
+  const remainingPlaces = collecting && peopleOnly && !data.marbles && choiceLimit > 0
+    ? Math.max(0,choiceLimit - choices.length) : null;
+  const choiceFull = remainingPlaces === 0;
   const showingQueue = ['collecting','reviewing'].includes(data.phase);
   const choiceVisible = data.includeConductorsChoice && showingQueue;
-  renderChoiceBoard(choices,peopleOnly && !data.marbles,showingQueue);
+  renderChoiceBoard(choices,peopleOnly && !data.marbles,showingQueue,remainingPlaces);
   const choiceKey = JSON.stringify(choices);
   showConductorsChoice($('#overlay-choice-card'),choiceVisible && !ribbon,!!data.marbles,{showDetail:!!data.marbles});
   showConductorsChoice($('#ribbon-choice-card'),choiceVisible && ribbon,!!data.marbles,{stacked:true});
   const standby = alwaysOn && data.phase === 'idle';
   $('#standby').hidden = !standby;
   if (standby) {
-    const intro = $('.standby-intro');
-    const key = JSON.stringify(commands);
-    if (intro.dataset.command !== key) {
-      intro.dataset.command = key;
-      const command = element('code',null,commands[0].name);
-      if (commands.length === 2) {
-        intro.replaceChildren('Once setup is ready, send ',command,' for movies or ',element('code',null,commands[1].name),
-          ' for TV shows. Include a title or IMDb link.');
-      } else intro.replaceChildren(peopleOnly ? 'Once signups open, type ' : 'Once setup is ready, send ',command,
-        peopleOnly ? ' by itself in DGG chat. The winner picks what to watch.' : ' with a title or IMDb link in DGG chat.');
-    }
+    $('#standby-title').textContent = peopleOnly ? 'Signups closed' : 'Requests closed';
+    $('.standby-intro').textContent = peopleOnly ? 'Wait for signups to open.' : 'Wait for requests to open.';
+    const count = peopleOnly ? choices.length : data.requests.filter(movie => movie.status === 'approved').length;
     $('#standby-count-label').textContent = peopleOnly ? 'Viewers joined' : 'Approved so far';
-    $('#standby-approved').textContent = peopleOnly ? choices.length : data.requests.filter(movie => movie.status === 'approved').length;
+    $('#standby-approved').textContent = count;
+    $('#standby-approved').closest('div').hidden = count === 0;
     if (peopleOnly) $('.standby-rules').hidden = true;
     else renderRoundRules($('.standby-rules dl'),data.rules ?? {},data.demo);
     const duration = data.marbles ? null : data.rules?.pollSettings?.[0]?.duration;
+    $('.standby-facts').hidden = count === 0 && duration == null;
     $('#standby-duration').closest('div').hidden = duration == null;
     $('#standby-duration').textContent = duration == null ? '' : `${duration} min`;
   }
@@ -981,9 +1154,12 @@ function render(data) {
   const approvalCount = data.requests.filter(item => item.status === 'approved').length;
   if (ribbon) {
     renderApprovalProgress($('#ribbon-approval-progress'),data,approvalCount);
-    $('#ribbon-command').hidden = data.phase !== 'collecting';
+    $('#ribbon-command').hidden = !collecting || choiceFull;
+    $('#ribbon-request-status').hidden = choiceFull;
+    $('#ribbon-request-status').textContent = !collecting ? closedMessage : peopleOnly
+      ? 'Type in DGG chat to join' : 'Add a title or IMDb link in DGG chat';
     $('.ribbon-viewport').hidden = peopleOnly;
-    renderRibbon(data);
+    renderRibbon(data,choiceFull);
     return;
   }
   $('#overlay').hidden = data.phase === 'idle';
@@ -994,19 +1170,19 @@ function render(data) {
     : data.rules?.mediaMode === 'tv' ? 'TV requests'
       : data.rules?.mediaMode === 'mixed' ? 'Movie and TV requests' : 'Movie requests';
   $('#overlay-title').textContent = data.demo ? 'Demo · ' + title : title;
-  const collecting = data.phase === 'collecting';
   renderApprovalProgress($('#overlay-approval-progress'),data,approvalCount);
-  $('#overlay-command').hidden = data.phase !== 'collecting';
+  $('#overlay-command').hidden = !collecting || choiceFull;
   $('#overlay-command').setAttribute('aria-label',requestLabel);
   $('#overlay-command p').textContent = requestLabel;
-  $('.overlay-example').hidden = peopleOnly || mediaMode !== 'movie';
+  $('#overlay-request-status').hidden = collecting;
+  $('#overlay-request-status').textContent = closedMessage;
   $('#overlay-poll-title').hidden = collecting || !poll;
   $('#overlay-poll-title').textContent = poll?.title ?? '';
   $('#overlay-rules').hidden = !data.rules || peopleOnly;
   if (data.rules && !peopleOnly) renderRoundRules($('#overlay-rules dl'),data.rules,data.demo);
   columns.hidden = peopleOnly;
-  $('#overlay-stage').textContent = ['first','runoff','tiebreak'].includes(data.phase) && poll
-    ? pollTime(poll.endTime) : collecting && peopleOnly ? 'Signups open' : phases[data.phase];
+  $('#overlay-stage').dataset.phase = choiceFull ? 'full' : data.phase;
+  $('#overlay-stage').textContent = requestStage(data.phase,peopleOnly,choiceFull);
 
   const approved = data.requests.filter(item => item.status === 'approved');
   const pending = data.requests.filter(item => ['pending','looking'].includes(item.status)).reverse();
@@ -1066,7 +1242,7 @@ async function refreshFrame() {
   catch {
     updateMarbleArtwork({});
     updateWheelBackdrop({});
-    for (const selector of ['#standby','#overlay','#ribbon','#voting-overlay','#overlay-wheel','#overlay-wheel-standby','#blind-booking-overlay','#editing-overlay','#marbles-overlay']) $(selector).hidden = true;
+    for (const selector of ['#standby','#overlay','#ribbon','#voting-overlay','#overlay-wheel','#overlay-wheel-standby','#blind-booking-overlay','#editing-overlay','#marbles-overlay','#wheel-handoff']) $(selector).hidden = true;
   }
 }
 if (showcase) window.addEventListener('storage',event => {

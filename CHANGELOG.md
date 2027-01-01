@@ -1,3 +1,22 @@
+# Conductor’s Booth v0.3.0
+
+## Highlights
+
+- **Chat polls** run alongside movie rounds with their own OBS overlay. Create 2–10 choices, paste images, and let viewers vote by sending numbers in DGG chat. Choose hidden results, multiple selections, a timed top-two runoff or a tiebreaker.
+- **Marbles signups** now have a searchable roster and an optional 15- or 30-second last call. Glass and the other overlays animate arrivals, group repeat signups and clearly mark when entries close.
+- **People’s Choice** shows remaining spots, hides the signup command at 50 viewers and rotates crowded ballots through readable pages.
+- **Overlay showcase** remembers your layout. Try a signup rush, last call, full ballot or title race without posting to chat.
+
+## Fixes
+
+- Editing rules keeps requests rejected for a viewer limit out of review while the viewer remains at the limit.
+- Chat runoffs reject delayed votes from the previous ballot. Request overlays hide raw submitted links.
+- Marbles previews keep title and viewer rosters separate. Removing an entrant clears their repeat-signup confirmation.
+
+## Windows update
+
+Close the old instance, extract **Conductors-Booth-Windows-x64.zip**, and run **Start Conductors Booth.bat**. Node is included. Saved keys and settings stay in your local profile.
+
 # Conductor’s Booth v0.2.1
 
 ## Changes

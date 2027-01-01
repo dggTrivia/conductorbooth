@@ -1,4 +1,6 @@
+.showcase { display: flex; flex-direction: column; min-height: 100dvh; }
 .showcase-header, .showcase-main { width: min(100%,1600px); margin: auto; padding: 14px 24px; }
+.showcase-main { display: flex; flex-direction: column; flex: 1; margin-block: 0; }
 .showcase-header { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 20px; align-items: baseline; }
 .showcase-header a { color: var(--amber); font-weight: 750; text-decoration: none; }
 .showcase-header p { color: var(--muted); font-size: .9rem; }
@@ -12,8 +14,24 @@
 .showcase button[aria-pressed=true] { color: var(--amber); border-color: #a98457; background: #392d1d; }
 #showcase-status { margin: 0 0 8px; color: var(--muted); font-size: .9rem; }
 #showcase-stage {
-  height: max(320px,calc(100dvh - 198px));
+  flex: 1; min-height: 320px;
   position: relative; overflow: hidden;
   background: #17191e; border: 1px solid var(--line); border-radius: 10px;
 }
 #showcase-stage iframe { position: absolute; border: 0; transform-origin: top left; }
+
+#showcase-modes { border-bottom:1px solid var(--line); gap:4px 18px; }
+#showcase-modes button { background:none; border:0; border-radius:0; color:var(--muted); padding:8px 1px 11px; }
+#showcase-modes button:hover { color:var(--ink); }
+#showcase-modes button[aria-pressed=true] { color:var(--amber); box-shadow:inset 0 -3px var(--amber); }
+.showcase-toolbar { gap:10px 16px; }
+#showcase-actions { width:100%; gap:6px; }
+#showcase-actions::before { content:"Stage"; color:var(--muted); margin-right:6px; }
+#showcase-actions button { font-size:.92rem; min-height:32px; padding:5px 9px; }
+#showcase-actions button[aria-pressed=true] { background:#b5e4de; color:#112722; border-color:#b5e4de; }
+#showcase-tools { display:flex; gap:8px; flex-wrap:wrap; }
+#showcase-tools:empty { display:none; }
+#showcase-tools button { background:transparent; font-size:.9rem; color:#e1e1ec; }
+#showcase-tools button:hover:enabled { background:#292b34; }
+.showcase-options label { white-space:nowrap; }
+.showcase-options select { width:auto; max-width:245px; }

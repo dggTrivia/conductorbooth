@@ -349,6 +349,9 @@ test('Marbles keeps the roster for another game and resets it from the host page
     await action({action:'demo-chat',username:'NewRacer',command:'!play'});
     await expect(overlay.locator('#marbles-overlay-count')).toHaveText('2');
     await page.locator('#publish').click();
+    await expect(overlay.locator('#marbles-overlay-command')).toBeHidden();
+    await expect(overlay.locator('#marbles-overlay-stage')).toHaveText('Signups closed');
+    await expect(overlay.locator('#marbles-overlay-guidance')).toHaveText('Preparing the race');
     expect((await current()).race.entries.map(entry => entry.raceName)).toEqual(['FirstRacer','NewRacer']);
     const backToSetup = page.getByRole('button',{name:'Reset round',exact:true});
     const confirmation = page.getByRole('dialog',{name:'Reset this round?'});
@@ -517,6 +520,8 @@ test('SFB7 host runs the wildcard and trailer stage into a local final',async ({
   await stage.route('https://www.youtube.com/embed/**',route => route.fulfill({body:'<html></html>'}));
   await stage.goto('/sfb7');
   await expect(stage.getByRole('heading',{name:'SFB7 shortlist'})).toBeVisible();
+  await expect(stage.locator('#stage-guidance')).toHaveText('Final vote after trailers.');
+  await expect(stage.locator('#stage-vote-info')).toBeHidden();
   await expect(stage.locator('#stage-pick-cards li')).toHaveText([/First place.*The Thing/,/Second place.*Alien/,/Conductor’s pick.*Choosing now/]);
   const picker = page.getByRole('group',{name:'Conductor’s pick'});
   await expect(picker.getByRole('button')).toHaveCount(3);
@@ -591,9 +596,12 @@ test('SFB7 showcase previews the trailer queue without changing the round',async
   await page.getByRole('button',{name:'First ballot',exact:true}).click();
   await expect(preview.locator('#sfb7-main-overlay')).toBeHidden();
   await expect(preview.getByRole('heading',{name:'SFB7 first vote'})).toBeVisible();
+  await expect(preview.locator('#stage-vote-info')).toContainText('Choose your titles');
   await expect(page.locator('iframe')).toHaveAttribute('src','/showcase/sfb7');
   await page.getByRole('button',{name:'Trailers',exact:true}).click();
   await expect(preview.locator('#stage-meta')).toHaveText('Trailer 1 / 5');
+  await expect(preview.locator('#stage-status')).toHaveText('Trailer break');
+  await expect(preview.locator('#stage-guidance')).toHaveText('Final vote after trailers.');
   await page.getByRole('button',{name:'Skip trailer',exact:true}).click();
   await expect(preview.locator('#stage-meta')).toHaveText('Trailer 2 / 5');
   await page.locator('#showcase-actions').getByRole('button',{name:'Final vote',exact:true}).click();
@@ -617,12 +625,100 @@ test('showcase runs both trailer timings without changing the live round',async 
   const preview = page.frameLocator('iframe');
   await expect(preview.locator('#stage-meta')).toHaveText('Trailer 1 / 4');
   await expect(preview.locator('#stage-vote-info')).toBeHidden();
+  await expect(preview.locator('#stage-guidance')).toHaveText('Runoff after trailers.');
   await page.getByRole('button',{name:'During voting'}).click();
-  await expect(preview.locator('#stage-vote-info')).toContainText('Vote closes in');
+  await expect(preview.locator('#stage-status')).toContainText('Voting open');
+  await expect(preview.locator('#stage-vote-info')).toContainText('Rank the finalists');
   await page.getByRole('button',{name:'Skip trailer',exact:true}).click();
   await expect(preview.locator('#stage-meta')).toHaveText('Trailer 2 / 4');
   await page.getByRole('button',{name:'Main ballot overlay'}).click();
   await expect(page.getByRole('combobox',{name:'Overlay'})).toBeEnabled();
   await expect(preview.locator('#voting-overlay')).toBeVisible();
+  expect(await (await request.get('/api/state')).json()).toEqual(original);
+});
+
+test('viewers see commands and a chat cue only while open, never a raw poll URL',async ({page,request}) => {
+  const example = async stage => (await request.get('/api/showcase?mode=requests&stage='+stage)).json();
+  const collecting = {...await example('collecting'),demo:false,chat:'connected'};
+  const ballot = {...await example('voting'),demo:false,chat:'connected'};
+  const [poll] = ballot.polls;
+  let state = collecting;
+  await page.route('https://**/*',route => route.abort());
+  await page.route('**/api/overlay',route => route.fulfill({json:state}));
+  await page.setViewportSize({width:640,height:1080});
+  await page.goto('/overlay');
+  const command = page.locator('#overlay-command');
+  await expect(command).toContainText('!rqmovie');
+  await expect(command).toContainText('!rqshow');
+  for (const chat of ['reconnecting','busy']) {
+    state = {...collecting,chat};
+    await expect(page.locator('#editing-overlay')).toBeVisible();
+    await expect(command).not.toBeVisible();
+    state = collecting;
+    await expect(command).toBeVisible();
+  }
+  state = {...collecting,phase:'reviewing'};
+  await expect(page.locator('body')).not.toContainText('!rqmovie',{useInnerText:true});
+  state = ballot;
+  const action = page.locator('#vote-action');
+  await expect(action).toBeVisible();
+  await expect(page.locator('#voting-overlay')).toContainText(/chat/i,{useInnerText:true});
+  await expect(page.locator('body')).not.toContainText(/dinkdonk\.mov|https?:\/\//i,{useInnerText:true});
+  state = {...ballot,polls:[{...poll,endTime:Date.now()/1000-1}]};
+  await expect(action).toBeHidden();
+  await expect(page.locator('#voting-overlay')).toBeVisible();
+});
+
+test('showcase previews audience instructions and stage transitions without changing the round',async ({page,request}) => {
+  const original = await (await request.get('/api/state')).json();
+  await page.route('https://image.tmdb.org/**',route => route.abort());
+  await page.setViewportSize({width:1366,height:768});
+  await page.goto('/showcase');
+  const preview = page.frameLocator('iframe');
+  const more = page.getByRole('combobox',{name:'More stages'});
+  const command = preview.locator('#overlay-command');
+  await expect(command).toContainText('!rqmovie');
+  await expect(command).toContainText('!rqshow');
+  const stage = await page.locator('#showcase-stage').boundingBox();
+  expect(stage.y + stage.height).toBeLessThanOrEqual(768);
+
+  await more.selectOption('tv');
+  await expect(command).toContainText('!rqshow');
+  await expect(command).not.toContainText('!rqmovie');
+  await more.selectOption('reconnecting');
+  await expect(preview.locator('#editing-overlay')).toContainText('Waiting for DGG chat to reconnect.');
+  await expect(command).toBeHidden();
+  await more.selectOption('queue-busy');
+  await expect(preview.locator('#editing-overlay')).toContainText('Wait for the queue to clear.');
+
+  await page.getByRole('button',{name:'First ballot',exact:true}).click();
+  await expect(preview.locator('#vote-action')).toContainText('Link in chat');
+  await expect(preview.locator('body')).not.toContainText(/dinkdonk\.mov\/poll/i,{useInnerText:true});
+  await more.selectOption('expired');
+  await expect(preview.locator('#vote-phase')).toContainText('Voting closed · Counting votes');
+  await expect(preview.locator('#vote-action')).toBeHidden();
+
+  await page.getByRole('button',{name:'Blind Booking',exact:true}).click();
+  await more.selectOption('reviewing');
+  await expect(preview.locator('#blind-booking-stage')).toHaveText('Requests closed');
+  await expect(preview.locator('#blind-booking-command')).toBeHidden();
+  await page.getByRole('button',{name:'People’s Choice',exact:true}).click();
+  await page.locator('#showcase-layout').selectOption('ribbon');
+  await expect(preview.locator('#ribbon-command')).toContainText('!rqchoice');
+  await more.selectOption('reviewing');
+  await expect(preview.locator('#ribbon-stage')).toContainText('Signups closed');
+  await expect(preview.locator('#ribbon-command')).toBeHidden();
+
+  await page.getByRole('button',{name:'Marbles',exact:true}).click();
+  await more.selectOption('reopened');
+  await expect(preview.locator('#marbles-overlay-stage')).toContainText('Existing racers stay in');
+  await expect(preview.locator('#marbles-overlay-command')).toBeVisible();
+  await page.getByRole('button',{name:'Preparing the race',exact:true}).click();
+  await expect(preview.locator('#marbles-overlay-stage')).toHaveText('Signups closed');
+  await expect(preview.locator('#marbles-overlay-command')).toBeHidden();
+
+  await page.getByRole('button',{name:'Head-to-head',exact:true}).click();
+  await expect(preview.locator('#vote-action')).toContainText('Pick one');
+  await expect(more).toBeHidden();
   expect(await (await request.get('/api/state')).json()).toEqual(original);
 });

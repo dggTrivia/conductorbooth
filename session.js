@@ -2,7 +2,7 @@ import {randomInt, randomUUID} from 'node:crypto';
 import {defaults, evaluate, finalists, mediaAllowed, pollDefaults, pollMediaId, sharedPollSettings, summarizeResults, validateMediaMode, validateRules} from './rules.js';
 import {availableDemoEntries, demoBank, demoBookingClues, demoDefaults, demoOutcomes, demoResults, lookupDemo, sampleDemoHistory, sampleDemoRating, sampleDemoRelease} from './demo.js';
 import {createBookings} from './blind-booking.js';
-import {activeTrailerRound, allowsRunoffTrailers, blindClueSettings, brandName, conductorsChoice, headToHeadChoices, isMarbles, isSfb7, namedChoice, peopleChoiceDefaults, usesNames, textChoice, sfb7ExactTiebreak, sfb7FirstVoteType, sfb7TrailerId, runoffTrailerMinutes, wheelFinalistDefault, wheelLandingTurn, wheelSpinRange, wheelWeight} from './public/shared.js';
+import {activeTrailerRound, allowsRunoffTrailers, blindClueSettings, brandName, conductorsChoice, headToHeadChoices, isMarbles, isSfb7, marblesConfirmationMs, namedChoice, peopleChoiceDefaults, peopleChoiceLimit, usesNames, textChoice, sfb7ExactTiebreak, sfb7FirstVoteType, sfb7TrailerId, runoffTrailerMinutes, wheelFinalistDefault, wheelLandingTurn, wheelSpinRange, wheelWeight} from './public/shared.js';
 
 const pollPhases = ['first','runoff','tiebreak'];
 const publishingPhases = ['publishing','publishing-runoff','publishing-tiebreak'];
@@ -14,6 +14,7 @@ const wrongMedia = mode => mode === 'tv' ? 'This round accepts TV shows only.' :
 const notFound = mode => `${mode === 'tv' ? 'TV show' : mode === 'mixed' ? 'Title' : 'Movie'} not found. Try adding the year or using an IMDb link.`;
 const requestMediaError = (item,mode) => item.requestedMedia && mode !== 'mixed' && item.requestedMedia !== mode
   ? `${wrongMedia(mode)} Use ${mode === 'tv' ? '!rqshow' : '!rqmovie'}.` : null;
+const rejectedForViewerLimit = item => item.status === 'rejected' && /^Already \d+ approved movies? \(limit \d+\)$/.test(item.reason);
 
 function limitWheelEntries(entries, limit) {
   if (limit == null || entries.length <= limit) return entries;
@@ -35,9 +36,15 @@ export function createSession(api, saved, commit, now = Date.now, {backgroundPub
   let firstPublication;
   let publicationToken;
   let resultsFailures = 0;
+  let reviewUndo;
 
   function update(changes) {
     const next = {...state, ...changes};
+    if (next.phase !== 'collecting' && state.phase === 'collecting') {
+      if (next.lastCallAt != null) next.lastCallAt = null;
+      if (next.marblesConfirmations?.length) next.marblesConfirmations = [];
+      if (next.marblesAlreadyIn) next.marblesAlreadyIn = null;
+    }
     if (publicationToken && !publishingPhases.includes(next.phase) &&
         (next.phase !== state.phase || next.rules !== state.rules || next.startedAt !== state.startedAt)) {
       publicationToken = null;
@@ -132,6 +139,37 @@ export function createSession(api, saved, commit, now = Date.now, {backgroundPub
   }
   const running = () => active.has(state.phase);
   const reviewing = () => ['collecting','reviewing'].includes(state.phase);
+  const marblesSignup = () => state.phase === 'collecting' && state.rules.marblesMode === 'play';
+  const lastCallExpired = () => marblesSignup() && state.lastCallAt != null && state.lastCallAt <= now();
+  function expireLastCall() {
+    if (!lastCallExpired()) return false;
+    update({phase:'reviewing'});
+    return true;
+  }
+
+  function recordMarblesConfirmation(id) {
+    const at = now();
+    const recent = state.marblesConfirmations ?? (state.marblesAlreadyIn ? [state.marblesAlreadyIn] : []);
+    if (recent.some(entry => entry.id === id && at - entry.at < 5_000)) return;
+    const confirmation = {id,at};
+    const confirmations = recent.filter(entry => entry.id !== id && at - entry.at < marblesConfirmationMs);
+    update({marblesConfirmations:[...confirmations.slice(-19),confirmation],marblesAlreadyIn:confirmation});
+  }
+
+  function rememberReview(item, before) {
+    const after = new Map(state.requests.map(row => [row.id,row]));
+    reviewUndo = {
+      id:item.id,title:item.movie?.title ?? item.query,rules:state.rules,startedAt:state.startedAt,
+      changes:before.filter(row => after.get(row.id) !== row).map(row => [row,after.get(row.id)])
+    };
+  }
+
+  function availableReviewUndo() {
+    if (!reviewing() || !reviewUndo || reviewUndo.rules !== state.rules ||
+        reviewUndo.startedAt !== state.startedAt ||
+        !reviewUndo.changes.every(([,after]) => state.requests.includes(after))) return null;
+    return reviewUndo;
+  }
 
   function ballotMovies(publication) {
     const movies = publication.ids.map(id => textChoice(id) ?? state.requests.find(item => String(item.movie?.id) === String(id))?.movie ?? {id,title:'Movie'});
@@ -331,7 +369,7 @@ export function createSession(api, saved, commit, now = Date.now, {backgroundPub
         continue;
       }
       const limitReason = item.hostAdded ? null : viewerLimit(item.user,rules,accepted);
-      const admissionReason = (rules.mode === 'auto' ? limitReason : null) ??
+      const admissionReason = (rules.mode === 'auto' || rejectedForViewerLimit(item) ? limitReason : null) ??
         (item.status === 'rejected' && !item.hostAdded ? viewerQueueLimit(item.user,rules,queued) : null);
       if (admissionReason) {
         requests.set(item.id,{...item,status:'rejected',reason:admissionReason,retryable:false});
@@ -474,6 +512,10 @@ export function createSession(api, saved, commit, now = Date.now, {backgroundPub
 
   return {
     get state() { return state; },
+    get reviewUndo() {
+      const undo = availableReviewUndo();
+      return undo ? {id:undo.id,title:undo.title} : null;
+    },
     saveSetup: (phase,rules,baseline) => serial(() => {
       if (!['idle','complete'].includes(phase) || state.phase !== phase) {
         throw new Error('Return to setup before saving settings for the next round.');
@@ -517,7 +559,7 @@ export function createSession(api, saved, commit, now = Date.now, {backgroundPub
         }
       }
       update({phase:'collecting',demo,demoOptions:demo ? {...demoDefaults} : null,rules:clean,requests,polls:[],publication:null,error:null,
-        startedAt:now(),winner:null,winners:[],includeConductorsChoice:false,choiceIds:[],wheel:null,sfb7:null,race:null,marblesRepeat:false,marblesAlreadyIn:null,nextRules:null});
+        startedAt:now(),winner:null,winners:[],includeConductorsChoice:false,choiceIds:[],wheel:null,sfb7:null,race:null,marblesRepeat:false,marblesAlreadyIn:null,marblesConfirmations:[],lastCallAt:null,nextRules:null});
       if (requests.length) await maybePublish();
     }),
     configureDemo: options => serial(async () => {
@@ -545,6 +587,18 @@ export function createSession(api, saved, commit, now = Date.now, {backgroundPub
       if (state.phase !== 'collecting') throw new Error('Suggestions are already closed.');
       update({phase:'reviewing'});
     }),
+    startLastCall: seconds => serial(() => {
+      expireLastCall();
+      if (!marblesSignup()) throw new Error('Open Marbles !play signups before starting last call.');
+      if (state.lastCallAt != null) throw new Error('Marbles last call is already running.');
+      if (![15,30].includes(seconds)) throw new Error('Choose a 15 or 30 second last call.');
+      update({lastCallAt:now() + seconds * 1000});
+    }),
+    cancelLastCall: () => serial(() => {
+      if (expireLastCall()) return;
+      if (!marblesSignup() || state.lastCallAt == null) throw new Error('There is no Marbles last call to cancel.');
+      update({lastCallAt:null});
+    }),
     reopenSuggestions: () => serialWithPublication(async () => {
       if (state.phase !== 'reviewing') throw new Error('Close suggestions before reopening them.');
       update({phase:'collecting',startedAt:now(),error:null});
@@ -561,6 +615,7 @@ export function createSession(api, saved, commit, now = Date.now, {backgroundPub
       update({includeConductorsChoice:enabled === true});
     }),
     addChoice: (username, fromChat = false, startedAt, demoInput = false, play = false, timestamp) => serial(() => {
+      expireLastCall();
       const receivedAt = Number(timestamp);
       const messageTime = receivedAt < 1e12 ? receivedAt * 1000 : receivedAt;
       if (!reviewing() || (fromChat && (state.phase !== 'collecting' || !!state.demo !== demoInput || !peopleOnly() ||
@@ -578,22 +633,20 @@ export function createSession(api, saved, commit, now = Date.now, {backgroundPub
       const ids = state.choiceIds ?? [];
       const existing = ids.find(entry => entry.toLowerCase() === id.toLowerCase());
       if (existing) {
-        const last = state.marblesAlreadyIn;
-        const at = now();
-        if (fromChat && play && isMarbles(state.rules) && (last?.id !== existing || at - last.at >= 5000)) {
-          update({marblesAlreadyIn:{id:existing,at}});
-        }
+        if (fromChat && play && isMarbles(state.rules)) recordMarblesConfirmation(existing);
         return;
       }
-      if (!state.demo && !isMarbles(state.rules) && ids.length >= 50) {
+      if (!isMarbles(state.rules) && (!state.demo || peopleOnly()) && ids.length >= peopleChoiceLimit) {
         if (fromChat) return;
-        throw new Error('This ballot already has 50 named choices.');
+        throw new Error(`This ballot already has ${peopleChoiceLimit} named choices.`);
       }
       update({choiceIds:[...ids,id]});
     }),
     removeChoice: id => serial(() => {
       if (!reviewing()) throw new Error('The ballot is locked.');
-      update({choiceIds:(state.choiceIds ?? []).filter(entry => entry !== id)});
+      update({choiceIds:(state.choiceIds ?? []).filter(entry => entry !== id),
+        marblesConfirmations:state.marblesConfirmations?.filter(entry => entry.id !== id),
+        marblesAlreadyIn:state.marblesAlreadyIn?.id === id ? null : state.marblesAlreadyIn});
     }),
     resume: rules => serialWithPublication(async () => {
       if (state.phase !== 'paused') throw new Error('Pause suggestions before editing rules.');
@@ -631,6 +684,7 @@ export function createSession(api, saved, commit, now = Date.now, {backgroundPub
       update(state.demo ? {phase:'idle',demo:false,demoOptions:null,requests:[],polls:[],winner:null,winners:[],error:null,choiceIds:[],wheel:null,sfb7:null,race:null,marblesRepeat:false,marblesAlreadyIn:null} : {phase:'idle'});
     }),
     addDemo: (count = 1) => serial(async () => {
+      expireLastCall();
       if (!state.demo || state.phase !== 'collecting') throw new Error('Start a demo round first.');
       const batch = availableDemoEntries(state).slice(0,count);
       if (peopleOnly()) {
@@ -705,6 +759,7 @@ export function createSession(api, saved, commit, now = Date.now, {backgroundPub
       if (!reviewing()) throw new Error('The request queue is locked.');
       const item = state.requests.find(row => row.id === id);
       if (!item) throw new Error('Request not found.');
+      const before = state.requests;
       if (decision === 'retry' && item.retryable && item.status === 'rejected') {
         const limitReason = item.hostAdded ? null : requestLimit(item.user);
         if (limitReason) throw new Error(limitReason);
@@ -715,6 +770,7 @@ export function createSession(api, saved, commit, now = Date.now, {backgroundPub
         const limitReason = item.hostAdded ? null : viewerLimit(item.user);
         if (limitReason) throw new Error(limitReason);
         replace({...item, movie:{...item.movie,digitalReleaseConfirmed:releaseReview(item.movie) || item.movie.digitalReleaseConfirmed},status:'approved',reason:null});
+        rememberReview(item,before);
         await maybePublish();
       } else if (decision === 'review' && item.status === 'approved') {
         if (item.hostOverride) {
@@ -722,6 +778,7 @@ export function createSession(api, saved, commit, now = Date.now, {backgroundPub
           replace({...item, hostOverride:false, status:reason ? 'rejected' : 'pending',
             reason:reason ?? (releaseReview(item.movie) ? releaseReviewReason : null)});
         } else replace({...item, status:'pending'});
+        rememberReview(item,before);
       } else if (decision === 'restore' && item.status === 'rejected' && item.reason === 'Declined by host') {
         if (!item.movie) throw new Error('Retry movie lookup before restoring this request.');
         const queued = state.requests.filter(row => ['pending','approved'].includes(row.status));
@@ -737,12 +794,36 @@ export function createSession(api, saved, commit, now = Date.now, {backgroundPub
         const next = state.requests.find(row => row.status === 'pending' && !releaseReview(row.movie) && (row.hostAdded || !viewerLimit(row.user)));
         if (next && state.rules.mode === 'auto') {
           replace({...next, status:'approved'});
+          rememberReview(item,before);
           await maybePublish();
-        }
+        } else rememberReview(item,before);
       } else {
         throw new Error('That action is unavailable.');
       }
     }).then(resolveOutsideQueue),
+    undoReview: id => serial(() => {
+      const undo = availableReviewUndo();
+      if (!undo || undo.id !== id) throw new Error('That review decision is no longer available to undo.');
+      const restored = new Map(undo.changes.map(([before]) => [before.id,{...before}]));
+      const requests = state.requests.map(row => restored.get(row.id) ?? row);
+      const activeRows = requests.filter(row => ['approved','pending','looking'].includes(row.status));
+      const approvedRows = activeRows.filter(row => row.status === 'approved');
+      for (const row of restored.values()) {
+        if (!activeRows.includes(row)) continue;
+        if (row.movie && activeRows.some(other => other !== row && other.movie?.id === row.movie.id)) {
+          throw new Error('This title is already in the queue.');
+        }
+        if (!row.hostAdded && !row.hostOverride) {
+          const remaining = activeRows.filter(other => other !== row);
+          const limit = viewerQueueLimit(row.user,state.rules,remaining) ||
+            (row.status === 'approved' && viewerLimit(row.user,state.rules,approvedRows.filter(other => other !== row)));
+          if (limit) throw new Error(limit);
+        }
+      }
+      update({requests,error:null});
+      reviewUndo = null;
+      return [...restored.values()].filter(row => row.status === 'looking');
+    }).then(items => Promise.all(items.map(resolveOutsideQueue))),
     prepareMarbles: () => serial(async () => {
       if (!isMarbles(state.rules) || !reviewing()) throw new Error('Open a Marbles round first.');
       if (!state.demo && !peopleOnly()) {
@@ -795,6 +876,9 @@ export function createSession(api, saved, commit, now = Date.now, {backgroundPub
       if (isMarbles(state.rules)) throw new Error('Prepare the Marbles lineup from the host page.');
       if (demoWheel && !state.demo) throw new Error('The wheel demo requires a local demo round.');
       const ids = firstBallot();
+      if (peopleOnly() && ids.length > peopleChoiceLimit) {
+        throw new Error(`Remove named choices to bring this ballot down to ${peopleChoiceLimit}.`);
+      }
       const minimum = isSfb7(state.rules) ? 3 + (state.rules.sfb7Wildcards ?? 1) : ids.some(namedChoice) && state.includeConductorsChoice ? 1 : 2;
       if (!reviewing() || ids.length < minimum) throw new Error(`Add at least ${minimum === 2 ? 'two' : minimum} eligible ballot choices first.`);
       if (!state.demo) {
@@ -1015,6 +1099,7 @@ export function createSession(api, saved, commit, now = Date.now, {backgroundPub
       update({phase:'complete',resultsError:false,error:null,winner:null,winners:[]});
     }),
     tick: () => {
+      if (lastCallExpired()) return serial(expireLastCall);
       if (state.phase === 'trailers' && state.sfb7.wheel?.advanceAt <= now()) {
         return serial(() => {
           const round = state.sfb7;
